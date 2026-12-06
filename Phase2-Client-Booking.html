@@ -24,7 +24,7 @@
 <body>
 <div id="root"></div>
 <script>
-window.__BUILD__ = "KD-BUILD-V5";
+window.__BUILD__ = "KD-BUILD-V6";
 window.addEventListener("error", function (e) {
   var root = document.getElementById("root");
   if (root && root.children.length === 0) {
@@ -221,6 +221,8 @@ const KENT_TYPES = [
 function brandFor(type){
   return KENT_TYPES.indexOf(type) !== -1 ? "kent" : "duk";
 }
+const MEET_LINK = "https://meet.google.com/wrj-gpio-vbh";
+
 function Logo({ height = 46, type }) {
   const kent = brandFor(type) === "kent";
   return h("img", {
@@ -305,6 +307,7 @@ function App() {
   const [form, setForm] = useState({ name: "", email: "", phone: "", contactName: "", dob: "", age: "", details: "", eye: "", address: "", subTypes: [], naomiSubs: [], naomiMode: "", delivery: "" });
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [keirBooked, setKeirBooked] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [submitNote, setSubmitNote] = useState("");
   const flash = (msg, tone = "ok") => { setToast({ msg, tone }); setTimeout(() => setToast(null), 4200); };
@@ -402,6 +405,9 @@ function App() {
   const hasDelivery = isNaomiPage || needsAddress || isScreener;
   const eyeNo = hasDelivery ? 5 : 4;
   const elseNo = eyeNo + 1;
+  const KEIR_Q_TYPES = ["Express Dyslexia Assessment", "Remote Dyslexia Assessment", "Home based Assessment", "Dyslexia Assessment/Dyscalculia Screener"];
+  const keirQ = keirBooked && KEIR_Q_TYPES.indexOf(typeParam) !== -1;
+  const keirRemote = keirQ && (typeParam === "Express Dyslexia Assessment" || typeParam === "Remote Dyslexia Assessment" || /^remote/i.test(form.delivery || ""));
   const NAOMI_SUBCHOICES = ["ADHD","DCD","Dyscalculia"];
   const NAOMI_MODES = ["Remote \u2013 online","Face to face in Canterbury"];
   const durM = durationMins(typeParam);
@@ -467,6 +473,7 @@ function App() {
         const who = await sb.from("assessors").select("first_name").eq("id", chosen.assessor_id).single();
         isKeirSlot = !!(who.data && who.data.first_name === "Keir");
       } catch (e) { isKeirSlot = false; }
+      setKeirBooked(isKeirSlot);
       const payload = {
         slot_id: chosen.id,
         client_name: form.name.trim(),
@@ -523,15 +530,17 @@ function App() {
             h("div", { className: "text-[16px] font-bold", style: { color: NAVY } }, fmtLongDate(chosen.date)),
             h("div", { className: "text-[14px]", style: { color: INK } }, prettyRange(chosen.start_time, chosen.end_time) + " (" + durText + ")")),
           h("p", { className: "mt-5 text-[13.5px]", style: { color: MUTED } },
-            typeParam === "Express Dyslexia Assessment" || typeParam === "Remote Dyslexia Assessment"
-              ? "Your assessor will email you within the next few days with the background questionnaire and payment details."
-              : "Your assessor will email you within the next few days with the background questionnaire and payment details."),
+            keirQ ? "We have emailed you the background questionnaires and payment details. Please complete them as soon as you can." : "Your assessor will email you within the next few days with the background questionnaire and payment details."),
           h("p", { className: "mt-3 text-[13.5px]", style: { color: MUTED } },
             "The assessment takes approximately " + durText + ". Please return the completed questionnaires and payment at least 48 hours ahead."),
           (durationMins(typeParam) !== 30
             && !isNaomiPage
             && typeParam !== "Remote Adult Dyslexia Assessment") ? h("p", { className: "mt-3 text-[13.5px]", style: { color: MUTED } },
             "If the assessment is for a child under 18, an adult must be present in the building for the duration.") : null,
+          keirRemote ? h("div", { className: "mt-4 p-4 rounded-[12px]", style: { background: "#EEF3FB" } },
+            h("div", { className: "text-[13px] font-bold", style: { color: NAVY } }, "Your Google Meet link"),
+            h("a", { href: MEET_LINK, target: "_blank", rel: "noopener", className: "text-[13.5px] underline break-all", style: { color: BLUE } }, MEET_LINK),
+            h("div", { className: "mt-2 text-[12.5px]", style: { color: MUTED } }, "A laptop or large tablet is needed (a phone screen is too small). Please have a pen and lined paper to hand, and glasses or coloured overlays if you use them.")) : null,
           h("p", { className: "mt-5 text-[13px]", style: { color: MUTED } }, "A confirmation email is on its way to " + form.email + ".")
         )));
   }
@@ -582,8 +591,7 @@ function App() {
           h("h2", { className: "serif text-[23px]", style: { color: NAVY } }, "Select a date & time"),
           (typeParam && openSlots.length > 0)
             ? h("p", { className: "mt-2 text-[13px]", style: { color: MUTED } },
-                "Showing the next available appointments. We ask for a little notice before each assessment, so the earliest date you can book is "
-                + fmtLongDate(earliestBookableYmd(typeParam, null)) + ".")
+                "Showing the next available appointments.")
             : null,
           !typeParam
             ? h("div", { className: "py-14 text-center" },

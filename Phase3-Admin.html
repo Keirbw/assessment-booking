@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- KD-BUILD-V13 | admin -->
+<!-- KD-BUILD-V14 | admin -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Master Admin [KD-BUILD-V13]</title>
+  <title>Master Admin [KD-BUILD-V14]</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.52.0/dist/umd/supabase.min.js"></script>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
@@ -21,13 +21,13 @@
 <body>
 <div id="root"></div>
 <script>
-window.__BUILD__ = "KD-BUILD-V13";
+window.__BUILD__ = "KD-BUILD-V14";
 function showFatal(msg) {
   var root = document.getElementById("root");
   if (!root) return;
   root.innerHTML = '<div style="max-width:760px;margin:60px auto;padding:32px;border:1px solid #E3E8F0;border-radius:18px;font-family:Lexend,system-ui,sans-serif;background:#fff">'
     + '<h1 style="color:#0F2E6E;font-size:22px;margin:0 0 6px">The admin page could not start</h1>'
-    + '<p style="color:#64748B;font-size:13px;margin:0 0 18px">Build: KD-BUILD-V13</p>'
+    + '<p style="color:#64748B;font-size:13px;margin:0 0 18px">Build: KD-BUILD-V14</p>'
     + '<pre style="background:#FEF3F2;border:1px solid #FDA29B;padding:14px;border-radius:10px;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;color:#7A271A">'
     + String(msg).replace(/</g, "&lt;") + '</pre></div>';
 }
@@ -230,6 +230,15 @@ function typeInfo(type, details) {
   let what = subs || type || "";
   if (subs && type === "Home based Assessment") { what = "Home based \u2013 " + subs; if (!where) where = "At the client\u2019s home"; }
   return { what: what, where: where, rest: rest, subs: subs };
+}
+
+const MEET_LINK = "https://meet.google.com/wrj-gpio-vbh";
+function meetLineFor(r) {
+  if (r.assessorName !== "Keir" || !r.bookingId) return null;
+  const d = String(r.details || "");
+  const remote = r.type === "Express Dyslexia Assessment" || r.type === "Remote Dyslexia Assessment" || /Delivery: Remote/i.test(d);
+  if (!remote) return null;
+  return h("a", { href: MEET_LINK, target: "_blank", rel: "noopener", className: "block text-[11px] mt-0.5 underline", style: { color: BLUE } }, "Google Meet link");
 }
 
 function ProgressTick(props) {
@@ -459,7 +468,7 @@ function App() {
         dob: b ? b.dob : null,
         details: b ? b.combined_details : null,
         address: b ? b.client_address : null,
-        status: b ? b.status : "available",
+        status: b ? ((b.status === "pending_approval" && aName(s.assessor_id) === "Keir") ? "approved" : b.status) : "available",
         createdAt: b ? b.created_at : null,
         takenOverBy: b ? b.taken_over_by : null,
         reschedCount: b ? Math.max(b.reschedule_count || 0, reschedLog[String(b.id)] ? 1 : 0) : 0,
@@ -561,8 +570,9 @@ function App() {
     const res = await sb.from("bookings").update({ status: "approved" }).eq("id", row.bookingId);
     if (res.error) { flash("Could not approve: " + res.error.message, "err"); return; }
     await sb.from("approval_queue").delete().eq("booking_id", row.bookingId);
+    try { fetch("/.netlify/functions/send-assessor-booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(row.bookingId) }) }).catch(function () {}); } catch (e) { /* ignore */ }
     await load();
-    flash("Approved - the assessor has been sent the client's details");
+    flash("Approved - it now shows on the assessor's page");
   }
 
   async function takeOver(row) {
@@ -570,6 +580,7 @@ function App() {
     const res = await sb.from("bookings").update({ status: "taken_over", taken_over_by: me.first_name }).eq("id", row.bookingId);
     if (res.error) { flash("Could not take over: " + res.error.message, "err"); return; }
     await sb.from("approval_queue").delete().eq("booking_id", row.bookingId);
+    try { fetch("/.netlify/functions/send-assessor-booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(row.bookingId) }) }).catch(function () {}); } catch (e) { /* ignore */ }
     await load();
     flash("Taken over - this assessment is now on your calendar");
   }
@@ -702,8 +713,10 @@ function App() {
     }
     await sb.from("booking_reschedules").insert({
       booking_id: String(row.bookingId), old_date: row.date, old_start_time: row.start, old_end_time: row.end,
-      new_date: rDate, new_start_time: start, new_end_time: end, rescheduled_by: me ? me.first_name : "Admin"
+      new_date: rDate, new_start_time: start, new_end_time: end, rescheduled_by: me ? me.first_name : "Admin",
+      old_assessor_id: row.assessorId, new_assessor_id: target.id
     });
+    try { fetch("/.netlify/functions/send-reschedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(row.bookingId) }) }).catch(function () {}); } catch (e) { /* ignore */ }
     // the old time goes back on sale; if the new time overlaps it on the same day for the same assessor, it is removed instead
     if (rDate === row.date && target.id === row.assessorId && ovl(start, end, row.start, row.end)) {
       await sb.from("slots").delete().in("id", oldGroup.map(function (x) { return x.id; }));
@@ -773,7 +786,8 @@ function App() {
       h("td", { key: "time", className: "px-4 py-3 align-top", style: Object.assign({ color: INK }, cb) }, r.start ? from24h(r.start) : dash()),
       h("td", { key: "assessor", className: "px-4 py-3 align-top", style: cb }, h(Shield, { name: r.assessorName, colour: aColour(r.assessorId) })),
       h("td", { key: "type", className: "px-4 py-3 align-top text-[12px]", style: Object.assign({ color: INK }, cb) }, (function () { const i = typeInfo(r.type, r.details); return i.subs ? i.what : shortType(r.type); })(),
-        (function () { const i = typeInfo(r.type, r.details); return i.where ? h("div", { className: "text-[11px] mt-0.5", style: { color: MUTED } }, i.where) : null; })()),
+        (function () { const i = typeInfo(r.type, r.details); return i.where ? h("div", { className: "text-[11px] mt-0.5", style: { color: MUTED } }, i.where) : null; })(),
+        meetLineFor(r)),
       h("td", { key: "address", className: "px-4 py-3 align-top text-[11.5px] max-w-[210px]", style: Object.assign({ color: MUTED }, cb) }, r.address || dash()),
       h("td", { key: "status", className: "px-4 py-3 align-top", style: cb }, h(Pill, { status: r.status })),
       h("td", { key: "progress", className: "px-4 py-3 align-top", style: cb },
