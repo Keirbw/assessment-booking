@@ -374,9 +374,11 @@ async function notifyAssessor(b, assessors, dry) {
   if (!slot) return { status: "skipped", reason: "slot not found" };
   const a = effectiveAssessor(b, slot, assessors);
   if (!a) return { status: "skipped", reason: "assessor not found" };
-  if (!a.email) return { status: "skipped", reason: "no email address saved for " + a.first_name + " (add it in Manage assessors)" };
-  if (!assessorAllowed(a)) return { status: "skipped", reason: "assessor emails are switched off" };
-  const mail = composeAssessor(b, slot, a);
+  // While ASSESSOR_EMAIL_OVERRIDE is set in Netlify, every assessor email goes to that one address.
+  const ov = String(process.env.ASSESSOR_EMAIL_OVERRIDE || "").trim();
+  if (!a.email && !ov) return { status: "skipped", reason: "no email address saved for " + a.first_name + " (add it in Manage assessors)" };
+  const mail = composeAssessor(b, slot, Object.assign({}, a, { email: ov || a.email }));
+  if (ov) mail.subject = "[Test - for " + a.first_name + "] " + mail.subject;
   if (dry) return { status: "would-send", to: a.first_name, subject: mail.subject };
   await sendMail(mail);
   await sb("bookings?id=eq." + encodeURIComponent(b.id), "PATCH", { assessor_notified_at: new Date().toISOString() });
