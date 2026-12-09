@@ -2,8 +2,7 @@
 // The page writes the reschedule record first, then calls this with the booking id.
 // Each reschedule is emailed once only: it is stamped "notified" afterwards.
 //
-// While ASSESSOR_EMAIL_OVERRIDE is set in Netlify, every assessor email goes to that one address
-// (the intended assessor is named in the subject). Delete the variable to go live.
+// Assessor emails go to the assessor's own address, with a hidden copy to keir@dyslexiauk.co.uk.
 const S = require("./lib/shared.cjs");
 
 exports.handler = async function (event) {
@@ -27,9 +26,8 @@ exports.handler = async function (event) {
     if (!slot) return S.reply(404, { ok: false, error: "Slot not found" });
     const assessors = await S.sb("assessors?select=*");
 
-    const override = String(process.env.ASSESSOR_EMAIL_OVERRIDE || "").trim();
     const realEmail = {};
-    assessors.forEach(function (a) { realEmail[a.id] = a.email; if (override && !a.email) a.email = override; });
+    assessors.forEach(function (a) { realEmail[a.id] = a.email; });
 
     const newA = S.effectiveAssessor(b, slot, assessors);
     const oldA = rec.old_assessor_id ? assessors.find(function (a) { return String(a.id) === String(rec.old_assessor_id); }) : null;
@@ -42,13 +40,11 @@ exports.handler = async function (event) {
       catch (e) { result.client = "error: " + String(e.message || e); }
     }
     for (let i = 0; i < mails.assessors.length; i++) {
-      const m = mails.assessors[i];
+      let m = mails.assessors[i];
       const who = mails.assessorRecipients[i];
-      if (override) {
-        m.to = override;
-        m.subject = "[Test - for " + (who ? who.first_name : "assessor") + "] " + m.subject;
-      } else if (who && realEmail[who.id]) {
+      if (who && realEmail[who.id]) {
         m.to = realEmail[who.id];
+        m = S.withCopy(m);
       } else {
         result.assessors.push({ status: "skipped - no email address saved for " + (who ? who.first_name : "this assessor") });
         continue;
