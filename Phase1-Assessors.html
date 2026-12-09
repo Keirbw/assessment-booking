@@ -843,11 +843,21 @@ function App() {
       setRMsg({ tone: "err", text: "Could not move the booking: " + upd.error.message + " (has the Step 1 database update been run?)" });
       return;
     }
-    await sb.from("booking_reschedules").insert({
+    let noteErr = "";
+    const rlog = await sb.from("booking_reschedules").insert({
       booking_id: String(it.b.id), old_date: it.date, old_start_time: it.start, old_end_time: it.end,
       new_date: rDate, new_start_time: start, new_end_time: end, rescheduled_by: me ? me.first_name : null
     });
-    try { fetch("/.netlify/functions/send-reschedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(it.b.id) }) }).catch(function () {}); } catch (e) { /* ignore */ }
+    if (rlog.error) {
+      noteErr = "the reschedule record could not be saved (" + rlog.error.message + "), so no emails were sent";
+    } else {
+      try {
+        const er = await fetch("/.netlify/functions/send-reschedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(it.b.id) }) });
+        const ej = await er.json().catch(function () { return {}; });
+        if (!er.ok || ej.ok === false) noteErr = "the emails may not have sent (" + (ej.error || ("error " + er.status)) + ")";
+        else if (ej.client && ej.client !== "sent") noteErr = "the client email did not send (" + ej.client + ")";
+      } catch (e) { noteErr = "the emails could not be requested (" + (e.message || e) + ")"; }
+    }
     // The old time goes back on sale, unless the new time overlaps it (then it is removed to avoid a double booking).
     if (rDate === it.date && ovl(start, end, it.start, it.end)) {
       await sb.from("slots").delete().in("id", oldGroup.map(x => x.id));
@@ -856,7 +866,8 @@ function App() {
     setResched(null);
     await loadSlots();
     await loadBookings();
-    flash("Rescheduled to " + fmtLongDate(rDate) + ", " + prettyRange(start, end) + ". The old time is back on your calendar.", "ok");
+    if (noteErr) { flash("Moved, but WARNING: " + noteErr + ". Please tell Keir.", "err"); setTimeout(function () {}, 0); }
+    else flash("Rescheduled to " + fmtLongDate(rDate) + ", " + prettyRange(start, end) + ". The old time is back on your calendar.", "ok");
   }
 
   function renderBookingCard(it, done) {
