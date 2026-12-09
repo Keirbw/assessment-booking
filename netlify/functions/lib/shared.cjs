@@ -139,8 +139,18 @@ async function sendMail(mail) {
     body: JSON.stringify(mail)
   });
   const out = await res.json().catch(function () { return {}; });
-  if (!res.ok) throw new Error("Resend refused it: " + JSON.stringify(out));
+  // one plain log line for every email, so Netlify's function log shows who it went to and what happened
+  const line = "email | to: " + [].concat(mail.to).join(",") + " | bcc: " + ([].concat(mail.bcc || []).join(",") || "-")
+    + " | subject: " + mail.subject;
+  if (!res.ok) { console.log(line + " | FAILED: " + JSON.stringify(out)); throw new Error("Resend refused it: " + JSON.stringify(out)); }
+  console.log(line + " | sent");
   return out;
+}
+// Assessor emails go to the assessor; Keir gets a hidden copy, and replies come to Keir, not the client.
+const COPY_TO = "keir@dyslexiauk.co.uk";
+function withCopy(mail) {
+  if (String(mail.to).toLowerCase() === COPY_TO) return Object.assign({}, mail, { reply_to: COPY_TO });
+  return Object.assign({}, mail, { bcc: [COPY_TO], reply_to: COPY_TO });
 }
 function reply(code, obj) { return { statusCode: code, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) }; }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -374,15 +384,12 @@ async function notifyAssessor(b, assessors, dry) {
   if (!slot) return { status: "skipped", reason: "slot not found" };
   const a = effectiveAssessor(b, slot, assessors);
   if (!a) return { status: "skipped", reason: "assessor not found" };
-  // While ASSESSOR_EMAIL_OVERRIDE is set in Netlify, every assessor email goes to that one address.
-  const ov = String(process.env.ASSESSOR_EMAIL_OVERRIDE || "").trim();
-  if (!a.email && !ov) return { status: "skipped", reason: "no email address saved for " + a.first_name + " (add it in Manage assessors)" };
-  const mail = composeAssessor(b, slot, Object.assign({}, a, { email: ov || a.email }));
-  if (ov) mail.subject = "[Test - for " + a.first_name + "] " + mail.subject;
+  if (!a.email) return { status: "skipped", reason: "no email address saved for " + a.first_name + " (add it in Manage assessors)" };
+  const mail = withCopy(composeAssessor(b, slot, a));
   if (dry) return { status: "would-send", to: a.first_name, subject: mail.subject };
   await sendMail(mail);
   await sb("bookings?id=eq." + encodeURIComponent(b.id), "PATCH", { assessor_notified_at: new Date().toISOString() });
-  return { status: "sent", to: a.first_name };
+  return { status: "sent", to: a.email };
 }
 
 /* ---------------- the timed sweep: runs every 15 minutes ---------------- */
@@ -439,7 +446,7 @@ async function sweep(dry) {
 module.exports = {
   MEET_LINK, FROM_ADDRESS, LINKS, KEIR_QUESTIONNAIRE_TYPES, NAOMI_TYPES,
   longDate, shortDate, clock, addDaysYmd, londonNow, londonToUtcMs, buildIcs,
-  sb, sendMail, reply, describe,
+  sb, sendMail, withCopy, reply, describe,
   composeClient, composeReminder, composeAssessor, composeReschedule,
   assessorAllowed, effectiveAssessor, notifyAssessor, sweep
 };
