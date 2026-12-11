@@ -45,7 +45,7 @@ setTimeout(function () {
 // ===== SHARED: config, constants, helpers =====
 const SUPABASE_URL = "https://ngfveefiygntncpltpmk.supabase.co";
 const SUPABASE_KEY = "sb_publishable_L7F4e7RDA-AMRvVm-XOVfA_vWkWEm-J";
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { headers: { "x-assessor-token": new URLSearchParams(window.location.search).get("token") || "" } } });
 
 // Brand
 const NAVY = "#0F2E6E";
@@ -433,7 +433,7 @@ function App() {
   useEffect(() => {
     (async () => {
       if (!token) { setBoot({ state: "no-token" }); return; }
-      const { data, error } = await sb.from("assessors").select("*");
+      const { data, error } = await sb.rpc("get_assessors", { p_token: token });
       if (error || !data) { setBoot({ state: "error", message: error ? error.message : "Could not reach the database." }); return; }
       const found = data.find(a => a.private_token === token);
       if (!found) { setBoot({ state: "bad-token" }); return; }

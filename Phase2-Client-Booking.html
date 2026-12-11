@@ -331,7 +331,7 @@ function App() {
     const { data: slotData, error: e1 } = await sb.from("slots").select("*")
       .eq("assessment_type", isNaomiPage ? NAOMI_ANY : typeParam).gte("date", today).order("date").order("start_time");
     if (e1) { flash("Could not load availability: " + e1.message, "err"); return; }
-    const { data: bookData, error: e2 } = await sb.from("bookings").select("slot_id, status");
+    const { data: bookData, error: e2 } = await sb.rpc("public_booked_slots");
     if (e2) { flash("Could not load bookings: " + e2.message, "err"); return; }
     setSlots(slotData || []);
     setBookedIds((bookData || []).filter(b => b.status !== "archived").map(b => b.slot_id));
@@ -468,26 +468,21 @@ function App() {
         form.details
       ].filter(Boolean).join(" | ");
       // Keir's own assessments need no approval; everyone else's wait for Keir (or 24 hours)
-      let isKeirSlot = false;
-      try {
-        const who = await sb.from("assessors").select("first_name").eq("id", chosen.assessor_id).single();
-        isKeirSlot = !!(who.data && who.data.first_name === "Keir");
-      } catch (e) { isKeirSlot = false; }
+      // the database decides the status (Keir approved straight away, others wait) and queues the approval
+      const made = await sb.rpc("create_booking", {
+        p_slot_id: chosen.id,
+        p_name: form.name.trim(),
+        p_email: form.email.trim(),
+        p_phone: form.phone.trim(),
+        p_dob: form.dob.trim(),
+        p_type: typeParam,
+        p_details: details,
+        p_address: needsAddress ? form.address.trim() : null
+      });
+      if (made.error || !made.data) { setBusy(false); flash("Booking failed: " + (made.error ? made.error.message : "unknown error"), "err"); return; }
+      const data = { id: made.data.id };
+      const isKeirSlot = !!made.data.is_keir;
       setKeirBooked(isKeirSlot);
-      const payload = {
-        slot_id: chosen.id,
-        client_name: form.name.trim(),
-        client_email: form.email.trim(),
-        client_phone: form.phone.trim(),
-        dob: form.dob.trim(),
-        assessment_type: typeParam,
-        combined_details: details,
-        status: isKeirSlot ? "approved" : "pending_approval"
-      };
-      if (needsAddress) payload.client_address = form.address.trim();
-      const { data, error } = await sb.from("bookings").insert(payload).select().single();
-      if (error) { setBusy(false); flash("Booking failed: " + error.message, "err"); return; }
-      if (!isKeirSlot) { await sb.from("approval_queue").insert({ booking_id: data.id }); }
       // send the confirmation email; a failure here never blocks the booking
       try {
         fetch("/.netlify/functions/send-booking-email", {
