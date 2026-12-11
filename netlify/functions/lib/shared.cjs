@@ -5,6 +5,15 @@
 
 const SUPABASE_URL = "https://ngfveefiygntncpltpmk.supabase.co";
 const SUPABASE_KEY = "sb_publishable_L7F4e7RDA-AMRvVm-XOVfA_vWkWEm-J";
+// These functions run on the server, never in a browser, so they read the database with the
+// service key. That key is stored in Netlify as SUPABASE_SERVICE_KEY with "Contains secret values"
+// ticked, and it is never written in this file. The public key above is only the fallback, so
+// nothing breaks if the variable goes missing; without it, however, these functions stop working
+// once row-level security is switched on.
+function dbKey() {
+  const k = String(process.env.SUPABASE_SERVICE_KEY || "").trim();
+  return k || SUPABASE_KEY;
+}
 const FROM_ADDRESS = "info@assessmentbooking.co.uk";
 const MEET_LINK = "https://meet.google.com/wrj-gpio-vbh";   // Keir's remote assessments only
 
@@ -122,7 +131,7 @@ function icsAttachment(d, b, slot) {
 
 /* ---------------- database + email ---------------- */
 async function sb(path, method, body) {
-  const headers = { apikey: SUPABASE_KEY };
+  const headers = { apikey: dbKey(), Authorization: "Bearer " + dbKey() };
   const opts = { method: method || "GET", headers: headers };
   if (body !== undefined) { headers["Content-Type"] = "application/json"; headers.Prefer = "return=minimal"; opts.body = JSON.stringify(body); }
   const res = await fetch(SUPABASE_URL + "/rest/v1/" + path, opts);
