@@ -10,9 +10,16 @@ const SUPABASE_KEY = "sb_publishable_L7F4e7RDA-AMRvVm-XOVfA_vWkWEm-J";
 // ticked, and it is never written in this file. The public key above is only the fallback, so
 // nothing breaks if the variable goes missing; without it, however, these functions stop working
 // once row-level security is switched on.
-function dbKey() {
-  const k = String(process.env.SUPABASE_SERVICE_KEY || "").trim();
-  return k || SUPABASE_KEY;
+function serviceKey() {
+  // tolerate a pasted value with stray spaces, line breaks or quotes around it
+  return String(process.env.SUPABASE_SERVICE_KEY || "").replace(/^["'\s]+|["'\s]+$/g, "");
+}
+function dbHeaders(key) {
+  const h = { apikey: key };
+  // Only the older JWT-style keys (they start "eyJ") go in an Authorization header.
+  // The newer sb_secret_ / sb_publishable_ keys are not JWTs and are refused if sent that way.
+  if (/^eyJ/.test(key)) h.Authorization = "Bearer " + key;
+  return h;
 }
 const FROM_ADDRESS = "info@assessmentbooking.co.uk";
 const MEET_LINK = "https://meet.google.com/wrj-gpio-vbh";   // Keir's remote assessments only
@@ -131,10 +138,21 @@ function icsAttachment(d, b, slot) {
 
 /* ---------------- database + email ---------------- */
 async function sb(path, method, body) {
-  const headers = { apikey: dbKey(), Authorization: "Bearer " + dbKey() };
-  const opts = { method: method || "GET", headers: headers };
-  if (body !== undefined) { headers["Content-Type"] = "application/json"; headers.Prefer = "return=minimal"; opts.body = JSON.stringify(body); }
-  const res = await fetch(SUPABASE_URL + "/rest/v1/" + path, opts);
+  const extra = {};
+  if (body !== undefined) { extra["Content-Type"] = "application/json"; extra.Prefer = "return=minimal"; }
+  function attempt(key) {
+    const opts = { method: method || "GET", headers: Object.assign({}, dbHeaders(key), extra) };
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(SUPABASE_URL + "/rest/v1/" + path, opts);
+  }
+  const sk = serviceKey();
+  let res = await attempt(sk || SUPABASE_KEY);
+  if (sk && (res.status === 401 || res.status === 403)) {
+    // The service key was refused. Fall back to the public key so emails keep working,
+    // and say so in the log so it is not silent.
+    console.log("database: service key refused (" + res.status + "), using the public key instead. Check SUPABASE_SERVICE_KEY in Netlify.");
+    res = await attempt(SUPABASE_KEY);
+  }
   if (!res.ok) throw new Error("Database " + (method || "GET") + " failed (" + res.status + ") " + path.split("?")[0]);
   if (method === "PATCH" || method === "POST") return null;
   return res.json();
