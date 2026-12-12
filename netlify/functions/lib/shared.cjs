@@ -150,7 +150,11 @@ async function sb(path, method, body) {
   if (sk && (res.status === 401 || res.status === 403)) {
     // The service key was refused. Fall back to the public key so emails keep working,
     // and say so in the log so it is not silent.
-    console.log("database: service key refused (" + res.status + "), using the public key instead. Check SUPABASE_SERVICE_KEY in Netlify.");
+    let why = "";
+    try { why = (await res.text()).slice(0, 200); } catch (e) { /* ignore */ }
+    // Safe to log: only the start and length of the key, never the key itself.
+    console.log("database: service key refused (" + res.status + "), using the public key instead. Check SUPABASE_SERVICE_KEY in Netlify."
+      + " | key starts '" + sk.slice(0, 8) + "', length " + sk.length + " | Supabase said: " + why);
     res = await attempt(SUPABASE_KEY);
   }
   if (!res.ok) throw new Error("Database " + (method || "GET") + " failed (" + res.status + ") " + path.split("?")[0]);
