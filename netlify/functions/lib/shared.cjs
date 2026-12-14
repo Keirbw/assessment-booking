@@ -284,12 +284,32 @@ function questionnaireParts(d) {
   parts.push({ link: ["Or: Click here to download the payment details and background questionnaires.", LINKS.docs] });
   return parts;
 }
+// What the client is actually having, written the way a person would say it.
+// "Dyslexia Assessment/Dyscalculia Screener" is two services in one, so it is handled on its own.
+function servicePhrase(d) {
+  const t = String(d.type || "");
+  if (/dyscalculia/i.test(t) && /dyslexia/i.test(t)) return "dyslexia assessment or dyscalculia screener";
+  if (/dyscalculia/i.test(t)) return "dyscalculia screener";
+  if (/adhd|dcd/i.test(t)) return "ADHD/DCD assessment";
+  if (/access arrangements/i.test(t)) return "access arrangements assessment";
+  if (/adult/i.test(t)) return "dyslexia assessment";
+  if (/home/i.test(t)) return "dyslexia assessment";
+  if (/express|remote/i.test(t)) return "dyslexia assessment";
+  if (/screener/i.test(t)) return "dyslexia screener";
+  return d.assessmentName || "assessment";
+}
+function serviceCap(d) {
+  const s = servicePhrase(d);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 function meetParts(d) {
   if (!d.meet) return [];
+  const svc = servicePhrase(d);
   return [
-    { b: "We will use Google Meet for the assessment. Your meeting link is:" },
+    { b: "We will use Google Meet for the " + svc + ". Your meeting link is:" },
     { link: [MEET_LINK, MEET_LINK] },
-    { b: "Please be aware that a laptop or large tablet will be required for the assessment (a phone screen is too small). Please have a pen and lined paper to hand and if glasses / coloured overlays are used, also have these available." }
+    { b: "Please be aware that a laptop or large tablet will be required for the "
+        + svc + " (a phone screen is too small). Please have a pen and lined paper to hand and if glasses / coloured overlays are used, also have these available." }
   ];
 }
 
@@ -314,7 +334,8 @@ function composeClient(b, slot, assessor) {
     parts.push({ t: "Thank you for your booking for " + d.assessmentName + " on " + d.when + "." });
     questionnaireParts(d).forEach(function (p) { parts.push(p); });
     meetParts(d).forEach(function (p) { parts.push(p); });
-    parts.push({ t: "Please do not hesitate to contact me if you have any queries prior to the Assessment / Screener and I look forward to seeing you soon." });
+    parts.push({ t: "Please do not hesitate to contact me if you have any queries prior to the "
+      + serviceCap(d) + " and I look forward to seeing you soon." });
   }
   return mailFor(d, b.client_email, subject, "Dear " + (d.firstName || "client") + ",", parts);
 }
@@ -327,12 +348,13 @@ function composeReminder(b, slot, assessor) {
   parts.push({ t: "If you have not yet completed the background questionnaires and payment, please do so before then \u2013 the links are below. If you have already sent them, please ignore this reminder." });
   questionnaireParts(d).slice(1).forEach(function (p) { parts.push(p); });
   meetParts(d).forEach(function (p) { parts.push(p); });
-  parts.push({ t: "Please do not hesitate to contact me if you have any queries prior to the Assessment / Screener and I look forward to seeing you soon." });
+  parts.push({ t: "Please do not hesitate to contact me if you have any queries prior to the "
+    + serviceCap(d) + " and I look forward to seeing you soon." });
   return mailFor(d, b.client_email, "Reminder: your assessment is on " + shortDate(slot.date), "Dear " + (d.firstName || "client") + ",", parts);
 }
 
 // 5: to the assessor when a booking is approved
-function composeAssessor(b, slot, assessor) {
+function composeAssessor(b, slot, assessor, reassigned) {
   const d = describe(b, slot, assessor);
   const kv = [
     ["Client", b.client_name || ""],
@@ -345,15 +367,40 @@ function composeAssessor(b, slot, assessor) {
   if (b.client_address) kv.push(["Address", b.client_address]);
   if (d.delivery) kv.push(["Delivery", d.delivery]);
   if (d.meet) kv.push(["Google Meet", MEET_LINK]);
-  const parts = [{ t: "A new assessment has been booked with you." }, { kv: kv.filter(function (x) { return x[1]; }) }];
+  const parts = [{ t: reassigned ? "An assessment has been allocated to you by Keir." : "A new assessment has been booked with you." }, { kv: kv.filter(function (x) { return x[1]; }) }];
   if (d.isKeir) {
     parts.push({ t: "The client has been sent the questionnaires and payment links automatically, so there is nothing to send." });
   } else {
     parts.push({ t: "Please send the client the background questionnaires and the payment information." });
   }
   parts.push({ t: "You can also see this booking on your own page and tick each step as you go. A calendar file is attached \u2013 open it to add the appointment to Outlook, Google Calendar, Apple Calendar or any other calendar." });
-  return mailFor(d, assessor.email, "New booking \u2013 " + (b.client_name || "client") + ", " + shortDate(slot.date),
+  return mailFor(d, assessor.email, (reassigned ? "Allocated to you \u2013 " : "New booking \u2013 ") + (b.client_name || "client") + ", " + shortDate(slot.date),
     "Hello " + d.assessorName + ",", parts, { attachments: icsAttachment(d, b, slot) });
+}
+
+// 7: to Keir the moment any booking is made, with a link straight into Phase 3.
+// The link carries Keir's own key, so the email is as sensitive as the admin page itself.
+function composeKeirAlert(b, slot, assessor, keirToken) {
+  const d = describe(b, slot, assessor);
+  const pending = b.status === "pending_approval";
+  const url = "https://www.assessmentbooking.co.uk/Phase3-Admin?token=" + encodeURIComponent(keirToken || "")
+    + "&view=" + (pending ? "pending" : "bookings");
+  const parts = [
+    { t: pending
+      ? "A booking has been made with " + d.assessorName + " and is waiting for your approval."
+      : "A booking has been made with " + d.assessorName + ". It was approved automatically, so nothing is needed from you." },
+    { kv: [
+      ["Client", b.client_name || ""],
+      ["Assessment", d.assessmentName],
+      ["Date and time", d.when],
+      ["Assessor", d.assessorName]
+    ].filter(function (x) { return x[1]; }) },
+    { link: [pending ? "Open Pending approval" : "Open all bookings", url] }
+  ];
+  if (pending) parts.push({ t: "If you do nothing, it counts as approved after 24 hours." });
+  parts.push({ t: "This link contains your admin key, so please do not forward this email." });
+  return mailFor(d, COPY_TO, (pending ? "Needs approval \u2013 " : "New booking \u2013 ") + (b.client_name || "client") + " with " + d.assessorName + ", " + shortDate(slot.date),
+    "Hello Keir,", parts, { from: "Booking alerts <" + FROM_ADDRESS + ">", reply_to: undefined });
 }
 
 // 6: reschedule. Returns { client, assessors:[mail...] }
@@ -409,14 +456,14 @@ function effectiveAssessor(b, slot, assessors) {
 }
 
 /* ---------------- assessor notification for one booking ---------------- */
-async function notifyAssessor(b, assessors, dry) {
+async function notifyAssessor(b, assessors, dry, reassigned) {
   const slots = await sb("slots?id=eq." + encodeURIComponent(b.slot_id) + "&select=*");
   const slot = slots[0];
   if (!slot) return { status: "skipped", reason: "slot not found" };
   const a = effectiveAssessor(b, slot, assessors);
   if (!a) return { status: "skipped", reason: "assessor not found" };
   if (!a.email) return { status: "skipped", reason: "no email address saved for " + a.first_name + " (add it in Manage assessors)" };
-  const mail = withCopy(composeAssessor(b, slot, a));
+  const mail = withCopy(composeAssessor(b, slot, a, reassigned));
   if (dry) return { status: "would-send", to: a.first_name, subject: mail.subject };
   await sendMail(mail);
   await sb("bookings?id=eq." + encodeURIComponent(b.id), "PATCH", { assessor_notified_at: new Date().toISOString() });
@@ -478,6 +525,6 @@ module.exports = {
   MEET_LINK, FROM_ADDRESS, LINKS, KEIR_QUESTIONNAIRE_TYPES, NAOMI_TYPES,
   longDate, shortDate, clock, addDaysYmd, londonNow, londonToUtcMs, buildIcs,
   sb, sendMail, withCopy, reply, describe,
-  composeClient, composeReminder, composeAssessor, composeReschedule,
+  composeClient, composeReminder, composeAssessor, composeReschedule, composeKeirAlert,
   assessorAllowed, effectiveAssessor, notifyAssessor, sweep
 };
