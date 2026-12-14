@@ -23,11 +23,13 @@ exports.handler = async function (event) {
     if (!b) return S.reply(404, { ok: false, error: "Booking not found" });
     if (b.assessor_notified_at) return S.reply(200, { ok: true, status: "already-sent" });
     if (b.status !== "approved" && b.status !== "taken_over") return S.reply(409, { ok: false, error: "Booking is not approved yet" });
+    const reassigned = body.reassigned === true;
     const ageMs = Date.now() - new Date(b.created_at).getTime();
-    if (ageMs > 3 * 86400000) return S.reply(409, { ok: false, error: "Booking is too old" });
+    // an allocation by Keir can happen on an older booking; a plain notice cannot be used to re-send old ones
+    if (!reassigned && ageMs > 3 * 86400000) return S.reply(409, { ok: false, error: "Booking is too old" });
 
     const assessors = await S.sb("assessors?select=*");
-    return S.reply(200, Object.assign({ ok: true }, await S.notifyAssessor(b, assessors, false)));
+    return S.reply(200, Object.assign({ ok: true }, await S.notifyAssessor(b, assessors, false, reassigned)));
   } catch (e) {
     return S.reply(500, { ok: false, error: String((e && e.message) || e) });
   }

@@ -21,7 +21,17 @@ exports.handler = async function (event) {
     const assessor = (await S.sb("assessors?id=eq." + encodeURIComponent(slot.assessor_id) + "&select=*"))[0] || {};
 
     const out = await S.sendMail(S.composeClient(b, slot, assessor));
-    return S.reply(200, { ok: true, id: out.id });
+
+    // Alert Keir that a booking has been made. A failure here never affects the client's email.
+    let alert = "sent";
+    try {
+      const keir = (await S.sb("assessors?first_name=eq.Keir&select=*"))[0];
+      await S.sendMail(S.composeKeirAlert(b, slot, assessor, keir && keir.private_token));
+    } catch (e) {
+      alert = "error: " + String((e && e.message) || e);
+      console.log("send-booking-email: alert to Keir failed", alert);
+    }
+    return S.reply(200, { ok: true, id: out.id, alert: alert });
   } catch (e) {
     return S.reply(500, { ok: false, error: String((e && e.message) || e) });
   }
