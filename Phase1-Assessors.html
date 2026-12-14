@@ -506,7 +506,7 @@ function App() {
     const out = [];
     bookings.forEach(b => {
       if (b.status === "archived" || b.status === "rejected") return;
-      if (b.status === "pending_approval" && subject.first_name !== "Keir") {
+      if (b.status === "pending_approval" && subject.first_name !== "Keir" && subject.first_name !== "Naomi") {
         const age = b.created_at ? (Date.now() - new Date(b.created_at).getTime()) : 0;
         if (age < 24 * 3600 * 1000) return;
       }

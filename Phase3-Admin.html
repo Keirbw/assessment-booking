@@ -338,7 +338,7 @@ function App() {
   const [slots, setSlots] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [queue, setQueue] = useState({});
-  const [view, setView] = useState("assessor");
+  const [view, setView] = useState(["pending", "bookings", "admin"].indexOf(params.get("view")) !== -1 ? params.get("view") : "assessor");
   const [viewingId, setViewingId] = useState(null);
   const [tab, setTab] = useState("all");
   const [search, setSearch] = useState("");
@@ -355,6 +355,9 @@ function App() {
   const [rMsg, setRMsg] = useState(null);
   const [rBusy, setRBusy] = useState(false);
   const [reportAsk, setReportAsk] = useState(null);
+  const [alloc, setAlloc] = useState(null);
+  const [allocTo, setAllocTo] = useState("");
+  const [allocBusy, setAllocBusy] = useState(false);
 
   const flash = useCallback(function (msg, tone) {
     setToast({ msg: msg, tone: tone || "ok" });
@@ -452,11 +455,19 @@ function App() {
     const out = [];
     slots.forEach(function (s) {
       const b = bookingBySlot[s.id];
+      // a taken-over booking belongs to whoever took it over; the slot still records who owned it originally
+      let ownerId = s.assessor_id;
+      if (b && b.status === "taken_over" && b.taken_over_by) {
+        const taker = assessors.find(function (a) { return a.first_name === b.taken_over_by; });
+        if (taker) ownerId = taker.id;
+      }
       out.push({
         key: "s" + s.id,
         slotId: s.id,
         assessorId: s.assessor_id,
         assessorName: aName(s.assessor_id),
+        ownerId: ownerId,
+        ownerName: aName(ownerId),
         date: String(s.date).slice(0, 10),
         start: toHHMM(s.start_time),
         end: toHHMM(s.end_time),
@@ -468,7 +479,7 @@ function App() {
         dob: b ? b.dob : null,
         details: b ? b.combined_details : null,
         address: b ? b.client_address : null,
-        status: b ? ((b.status === "pending_approval" && aName(s.assessor_id) === "Keir") ? "approved" : b.status) : "available",
+        status: b ? ((b.status === "pending_approval" && (aName(s.assessor_id) === "Keir" || aName(s.assessor_id) === "Naomi")) ? "approved" : b.status) : "available",
         createdAt: b ? b.created_at : null,
         takenOverBy: b ? b.taken_over_by : null,
         reschedCount: b ? Math.max(b.reschedule_count || 0, reschedLog[String(b.id)] ? 1 : 0) : 0,
@@ -486,13 +497,14 @@ function App() {
 
   const scoped = useMemo(function () {
     if (view === "assessor" && viewingId) {
-      return rows.filter(function (r) { return r.assessorId === viewingId; });
+      return rows.filter(function (r) { return r.ownerId === viewingId; });
     }
     return rows;
   }, [rows, view, viewingId]);
 
   const bookingRows = useMemo(function () {
     if (view === "bookings") return rows.filter(function (r) { return !!r.bookingId; });
+    if (view === "pending") return rows.filter(function (r) { return !!r.bookingId && r.status === "pending_approval"; });
     return scoped;
   }, [rows, scoped, view]);
 
@@ -511,19 +523,20 @@ function App() {
     const q = search.trim().toLowerCase();
     if (q) {
       out = out.filter(function (r) {
-        const blob = [r.clientName, r.clientEmail, r.assessorName, r.type, r.clientPhone, r.dob]
+        const blob = [r.clientName, r.clientEmail, r.ownerName, r.type, r.clientPhone, r.dob]
           .filter(Boolean).join(" ").toLowerCase();
         return blob.indexOf(q) !== -1;
       });
     }
-    if (fAssessor !== "all") out = out.filter(function (r) { return r.assessorName === fAssessor; });
+    if (fAssessor !== "all") out = out.filter(function (r) { return r.ownerName === fAssessor; });
     if (fStatus !== "all") out = out.filter(function (r) { return r.status === fStatus; });
     if (fMonth !== "all") out = out.filter(function (r) { return monthKey(r.date) === fMonth; });
     return out;
   }, [bookingRows, tab, search, fAssessor, fStatus, fMonth]);
 
   const stats = useMemo(function () {
-    const base = view === "bookings" ? rows.filter(function (r) { return !!r.bookingId; }) : scoped;
+    const base = view === "pending" ? rows.filter(function (r) { return !!r.bookingId && r.status === "pending_approval"; })
+      : view === "bookings" ? rows.filter(function (r) { return !!r.bookingId; }) : scoped;
     return {
       booked: base.filter(function (r) { return r.bookingId && r.status !== "archived"; }).length,
       available: base.filter(function (r) { return !r.bookingId; }).length,
@@ -545,7 +558,7 @@ function App() {
       assessors.forEach(function (a) { per[a.first_name] = 0; });
       list.forEach(function (r) {
         if (r.bookingId && r.status !== "archived") {
-          per[r.assessorName] = (per[r.assessorName] || 0) + 1;
+          per[r.ownerName] = (per[r.ownerName] || 0) + 1;
         }
       });
       return {
@@ -583,6 +596,39 @@ function App() {
     try { fetch("/.netlify/functions/send-assessor-booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(row.bookingId) }) }).catch(function () {}); } catch (e) { /* ignore */ }
     await load();
     flash("Taken over - this assessment is now on your calendar");
+  }
+
+  /* Allocate (a pending booking) or Reassign (an approved one) to any assessor. Only Keir sees these buttons.
+     The client is not emailed; the chosen assessor is. */
+  function openAlloc(row) {
+    setAlloc(row);
+    setAllocTo(String(row.ownerId || row.assessorId || ""));
+  }
+  async function doAllocate() {
+    if (!alloc) return;
+    const row = alloc;
+    const target = assessors.find(function (a) { return String(a.id) === String(allocTo); });
+    if (!target) return;
+    setAllocBusy(true);
+    const original = assessors.find(function (a) { return String(a.id) === String(row.assessorId); });
+    const back = !!original && String(original.id) === String(target.id);
+    const patch = back
+      ? { status: "approved", taken_over_by: null, assessor_notified_at: null }
+      : { status: "taken_over", taken_over_by: target.first_name, assessor_notified_at: null };
+    const res = await sb.from("bookings").update(patch).eq("id", row.bookingId);
+    if (res.error) { setAllocBusy(false); flash("Could not allocate: " + res.error.message, "err"); return; }
+    await sb.from("approval_queue").delete().eq("booking_id", row.bookingId);
+    let warn = "";
+    try {
+      const er = await fetch("/.netlify/functions/send-assessor-booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(row.bookingId), reassigned: true }) });
+      const ej = await er.json().catch(function () { return {}; });
+      if (!er.ok || ej.ok === false) warn = " But the email to " + target.first_name + " may not have sent (" + (ej.error || ("error " + er.status)) + ").";
+      else if (ej.status && ej.status !== "sent") warn = " But no email went to " + target.first_name + " (" + (ej.reason || ej.status) + ").";
+    } catch (e) { warn = " But the email to " + target.first_name + " could not be requested."; }
+    setAllocBusy(false);
+    setAlloc(null);
+    await load();
+    flash((row.status === "pending_approval" ? "Approved and allocated to " : "Reassigned to ") + target.first_name + "." + warn, warn ? "err" : "ok");
   }
 
   async function archive(row) {
@@ -818,11 +864,14 @@ function App() {
     const actions = [];
     if (r.bookingId && r.status === "pending_approval" && isAdmin) {
       actions.push(h(Btn, { key: "approve", variant: "blue", onClick: function () { approve(r); } }, "Approve"));
-      actions.push(h(Btn, { key: "takeover", variant: "solid", onClick: function () { takeOver(r); } }, "Take over"));
+      actions.push(h(Btn, { key: "allocate", variant: "solid", onClick: function () { openAlloc(r); } }, "Allocate"));
       const hrs = hoursLeft(r);
       if (hrs !== null) {
         actions.push(h("span", { key: "due", className: "text-[10.5px]", style: { color: "#B54708" } }, "auto-approves in " + hrs + "h"));
       }
+    }
+    if (r.bookingId && (r.status === "approved" || r.status === "taken_over") && isAdmin && !r.completedAt && !r.conducted && r.assessorName !== "Naomi") {
+      actions.push(h(Btn, { key: "reassign", onClick: function () { openAlloc(r); } }, "Reassign"));
     }
     if (r.bookingId && r.status !== "archived" && isAdmin) {
       if (r.completedAt) {
@@ -885,6 +934,27 @@ function App() {
         h(Btn, { onClick: function () { setResched(null); } }, "Cancel"),
         h(Btn, { variant: "solid", disabled: rBusy, onClick: doReschedule }, rBusy ? "Rescheduling..." : "Reschedule"))));
 
+  const allocModal = !alloc ? null : h("div", { className: "fixed inset-0 z-[96] flex items-center justify-center p-4", style: { background: "rgba(22,35,58,.55)" } },
+    h("div", { className: "w-full max-w-[480px] rounded-[18px] bg-white p-6" },
+      h("h3", { className: "text-[19px] font-bold", style: { color: INK } }, (alloc.status === "pending_approval" ? "Allocate " : "Reassign ") + (alloc.clientName || "this booking")),
+      h("p", { className: "mt-1 text-[13px]", style: { color: MUTED } }, fmtLongDate(alloc.date) + ", " + prettyRange(alloc.start, alloc.end) + " - currently with " + (alloc.ownerName || alloc.assessorName)),
+      h("div", { className: "mt-4" },
+        h("div", { className: "text-[12px] font-bold mb-1.5", style: { color: INK } }, "Allocate to"),
+        h("select", { value: allocTo, onChange: function (e) { setAllocTo(e.target.value); },
+          className: "w-full h-10 rounded-[10px] px-3 text-[13px] bg-white", style: { border: "1px solid " + LINE } },
+          activeAssessors.slice().sort(function (a, b) {
+            if (a.first_name === "Keir") return -1;
+            if (b.first_name === "Keir") return 1;
+            return a.first_name.localeCompare(b.first_name);
+          }).map(function (a) { return h("option", { key: a.id, value: String(a.id) }, a.first_name); }))),
+      h("p", { className: "mt-3 text-[12.5px]", style: { color: MUTED } },
+        alloc.status === "pending_approval"
+          ? "This approves the booking and puts it in that assessor's diary. The client is not emailed; the assessor is."
+          : "The client keeps their time. It moves to that assessor's diary and they are emailed. The client is not emailed."),
+      h("div", { className: "mt-5 flex justify-end gap-2" },
+        h(Btn, { onClick: function () { setAlloc(null); } }, "Cancel"),
+        h(Btn, { variant: "solid", disabled: allocBusy, onClick: doAllocate }, allocBusy ? "Saving..." : (alloc.status === "pending_approval" ? "Approve and allocate" : "Reassign")))));
+
   const reportModal = !reportAsk ? null : h("div", { className: "fixed inset-0 z-[96] flex items-center justify-center p-4", style: { background: "rgba(22,35,58,.55)" } },
     h("div", { className: "w-full max-w-[480px] rounded-[18px] bg-white p-6" },
       h("h3", { className: "text-[19px] font-bold", style: { color: INK } }, "Confirm this assessment is complete"),
@@ -905,7 +975,10 @@ function App() {
   );
 
   const viewButtons = h("div", { className: "inline-flex rounded-[10px] overflow-hidden", style: { border: "1px solid " + LINE } },
-    [["assessor", "Assessor view"], ["admin", "Admin view"], ["bookings", "All bookings"]].map(function (pair) {
+    [["assessor", "Assessor view"], ["admin", "Admin view"], ["bookings", "All bookings"]].concat(isAdmin ? [["pending", "Pending approval" + (function () {
+      const n = rows.filter(function (r) { return !!r.bookingId && r.status === "pending_approval"; }).length;
+      return n ? " (" + n + ")" : "";
+    })()]] : []).map(function (pair) {
       const k = pair[0], label = pair[1];
       const on = view === k;
       return h("button", {
@@ -1139,6 +1212,7 @@ function App() {
         })
       : null,
     reschedModal,
+    allocModal,
     reportModal,
     h(Toast, { msg: toast ? toast.msg : null, tone: toast ? toast.tone : null })
   );
