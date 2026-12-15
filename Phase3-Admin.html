@@ -262,7 +262,7 @@ function Pill(props) {
   const map = {
     pending_approval: { t: "PENDING", bg: "#FFFAEB", c: "#B54708", b: "#FEDF89" },
     approved: { t: "APPROVED", bg: "#ECFDF3", c: "#067647", b: "#A6F4C5" },
-    taken_over: { t: "TAKEN OVER", bg: "#F4F3FF", c: "#5925DC", b: "#D9D6FE" },
+    taken_over: { t: "APPROVED", bg: "#ECFDF3", c: "#067647", b: "#A6F4C5" },
     archived: { t: "ARCHIVED", bg: "#F2F4F7", c: "#475467", b: "#D0D5DD" },
     available: { t: "AVAILABLE", bg: "#EFF8FF", c: "#175CD3", b: "#B2DDFF" },
     booked: { t: "BOOKED", bg: "#FFFAEB", c: "#B54708", b: "#FEDF89" }
@@ -690,7 +690,7 @@ function App() {
 
   function openResched(row) {
     setResched(row);
-    setRAssessor(row.assessorId);
+    setRAssessor(row.ownerId || row.assessorId);
     setRDate("");
     setRStart(row.start);
     setRMsg(null);
@@ -711,7 +711,7 @@ function App() {
     if (isNaN(when.getTime()) || when.getTime() - Date.now() < 3600000) {
       setRMsg({ tone: "err", text: "The new time needs to be at least 1 hour from now." }); return;
     }
-    if (rDate === row.date && start === row.start && target.id === row.assessorId) {
+    if (rDate === row.date && start === row.start && target.id === (row.ownerId || row.assessorId)) {
       setRMsg({ tone: "err", text: "That is the same date, time and assessor as now." }); return;
     }
 
@@ -790,7 +790,7 @@ function App() {
     const body = list.map(function (r) {
       return [
         r.clientName || "Available - no client yet",
-        r.assessorName,
+        r.ownerName,
         r.dob || "",
         (r.details || "").split(sep())[0] || "",
         r.clientEmail || "",
@@ -841,7 +841,7 @@ function App() {
           "Rescheduled" + (r.reschedCount > 1 ? " \u00d7" + r.reschedCount : "")
           + (reschedLog[String(r.bookingId)] ? " \u2013 was " + fmtShortDate(String(reschedLog[String(r.bookingId)].old_date).slice(0, 10)) + " " + from24h(toHHMM(reschedLog[String(r.bookingId)].old_start_time)) : "")) : null),
       h("td", { key: "time", className: "px-4 py-3 align-top", style: Object.assign({ color: INK }, cb) }, r.start ? from24h(r.start) : dash()),
-      h("td", { key: "assessor", className: "px-4 py-3 align-top", style: cb }, h(Shield, { name: r.assessorName, colour: aColour(r.assessorId) })),
+      h("td", { key: "assessor", className: "px-4 py-3 align-top", style: cb }, h(Shield, { name: r.ownerName, colour: aColour(r.ownerId) })),
       h("td", { key: "type", className: "px-4 py-3 align-top text-[12px]", style: Object.assign({ color: INK }, cb) }, (function () { const i = typeInfo(r.type, r.details); return i.subs ? i.what : shortType(r.type); })(),
         (function () { const i = typeInfo(r.type, r.details); return i.where ? h("div", { className: "text-[11px] mt-0.5", style: { color: MUTED } }, i.where) : null; })(),
         meetLineFor(r)),
@@ -870,7 +870,7 @@ function App() {
         actions.push(h("span", { key: "due", className: "text-[10.5px]", style: { color: "#B54708" } }, "auto-approves in " + hrs + "h"));
       }
     }
-    if (r.bookingId && (r.status === "approved" || r.status === "taken_over") && isAdmin && !r.completedAt && !r.conducted && r.assessorName !== "Naomi") {
+    if (r.bookingId && (r.status === "approved" || r.status === "taken_over") && isAdmin && !r.completedAt && !r.conducted && r.ownerName !== "Naomi") {
       actions.push(h(Btn, { key: "reassign", onClick: function () { openAlloc(r); } }, "Reassign"));
     }
     if (r.bookingId && r.status !== "archived" && isAdmin) {
@@ -911,7 +911,7 @@ function App() {
   const reschedModal = !resched ? null : h("div", { className: "fixed inset-0 z-[96] flex items-center justify-center p-4", style: { background: "rgba(22,35,58,.55)" } },
     h("div", { className: "w-full max-w-[540px] rounded-[18px] bg-white p-6" },
       h("h3", { className: "text-[19px] font-bold", style: { color: INK } }, "Reschedule " + (resched.clientName || "this booking")),
-      h("p", { className: "mt-1 text-[13px]", style: { color: MUTED } }, "Currently " + fmtLongDate(resched.date) + ", " + prettyRange(resched.start, resched.end) + " with " + resched.assessorName),
+      h("p", { className: "mt-1 text-[13px]", style: { color: MUTED } }, "Currently " + fmtLongDate(resched.date) + ", " + prettyRange(resched.start, resched.end) + " with " + resched.ownerName),
       h("div", { className: "mt-4" },
         h("div", { className: "text-[12px] font-bold mb-1.5", style: { color: INK } }, "Assessor"),
         h("select", { value: rAssessor, onChange: function (e) { setRAssessor(e.target.value); setRMsg(null); },
@@ -1072,7 +1072,7 @@ function App() {
         const f = reportFlagFor(r);
         return h("span", { key: r.key, className: "px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-white",
           style: { border: "1px solid " + (f.red ? "#FDA29B" : "#FEDF89"), color: f.red ? "#B42318" : "#B54708" } },
-          (r.assessorName || "") + " \u2013 " + (r.clientName || "client") + " (" + fmtShortDate(r.date) + ") \u2013 " + f.text);
+          (r.ownerName || "") + " \u2013 " + (r.clientName || "client") + " (" + fmtShortDate(r.date) + ") \u2013 " + f.text);
       })));
 
   const tabBar = h("div", { className: "mt-6 flex flex-wrap gap-2" },
