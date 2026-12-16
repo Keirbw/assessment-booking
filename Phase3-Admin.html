@@ -794,7 +794,7 @@ function App() {
         r.dob || "",
         (r.details || "").split(sep())[0] || "",
         r.clientEmail || "",
-        r.clientPhone || "",
+        (function () { const m = /Contact: ([^|]+)/.exec(r.details || ""); return m ? m[1].trim() : (r.clientName || ""); })(),
         r.date ? fmtShortDate(r.date) : "",
         r.start || "",
         r.clientPhone || "",
@@ -834,7 +834,12 @@ function App() {
       h("td", { key: "name", className: "px-4 py-3 align-top", style: cb }, nameCell),
       h("td", { key: "age", className: "px-4 py-3 align-top text-[12px]", style: Object.assign({ color: INK }, cb) }, (r.details || "").split(sep())[0] || dash()),
       h("td", { key: "email", className: "px-4 py-3 align-top text-[12px] max-w-[180px] truncate", style: Object.assign({ color: INK }, cb) }, r.clientEmail || dash()),
-      h("td", { key: "contact", className: "px-4 py-3 align-top text-[12px]", style: Object.assign({ color: INK }, cb) }, r.clientPhone || dash()),
+      h("td", { key: "contact", className: "px-4 py-3 align-top text-[12px]", style: Object.assign({ color: INK }, cb) }, (function () {
+        const m = /Contact: ([^|]+)/.exec(r.details || "");
+        const cn = m ? m[1].trim() : "";
+        if (cn) return [h("div", { key: "cn", className: "font-semibold" }, cn), r.clientPhone ? h("div", { key: "ph", style: { color: MUTED } }, r.clientPhone) : null];
+        return r.clientPhone || dash();
+      })()),
       h("td", { key: "date", className: "px-4 py-3 align-top whitespace-nowrap", style: Object.assign({ color: INK }, cb) },
         r.date ? fmtShortDate(r.date) : dash(),
         r.reschedCount > 0 ? h("div", { className: "mt-1 text-[10.5px] font-bold", style: { color: "#B54708" } },
