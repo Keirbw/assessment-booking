@@ -104,7 +104,7 @@ function icsFold(line) {
   out.push(rest);
   return out.join("\r\n");
 }
-function buildIcs(d, b, slot) {
+function buildIcs(d, b, slot, method) {
   const startMs = londonToUtcMs(slot.date, slot.start_time);
   const endMs = londonToUtcMs(slot.date, slot.end_time);
   const desc = [
@@ -117,14 +117,17 @@ function buildIcs(d, b, slot) {
   ].filter(Boolean).join("\n");
   const location = b.client_address ? b.client_address : (d.meet ? MEET_LINK : (d.delivery || ""));
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Assessment Booking//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Assessment Booking//EN", "CALSCALE:GREGORIAN",
+    // METHOD:REQUEST is what makes Gmail and Outlook offer "Add to calendar" instead of a download.
+    // PUBLISH is right for the assessor's own copy, REQUEST for the client who is being invited.
+    "METHOD:" + (method || "PUBLISH"),
     "BEGIN:VEVENT",
     "UID:booking-" + b.id + "@assessmentbooking.co.uk",
     "DTSTAMP:" + icsStamp(Date.now()),
     "DTSTART:" + icsStamp(startMs),
     "DTEND:" + icsStamp(endMs),
     "SEQUENCE:" + (Number(b.reschedule_count) || 0),
-    "SUMMARY:" + icsText("Assessment \u2013 " + (b.client_name || "client")),
+    "SUMMARY:" + icsText(d.type ? d.type + " \u2013 " + (b.dob || b.client_name || "client") : "Assessment \u2013 " + (b.client_name || "client")),
     "DESCRIPTION:" + icsText(desc),
     location ? "LOCATION:" + icsText(location) : "",
     "STATUS:CONFIRMED",
@@ -132,8 +135,13 @@ function buildIcs(d, b, slot) {
   ].filter(Boolean);
   return lines.map(icsFold).join("\r\n") + "\r\n";
 }
-function icsAttachment(d, b, slot) {
-  return [{ filename: "assessment.ics", content: Buffer.from(buildIcs(d, b, slot), "utf8").toString("base64"), content_type: "text/calendar" }];
+function icsAttachment(d, b, slot, method) {
+  return [{
+    filename: "invite.ics",
+    content: Buffer.from(buildIcs(d, b, slot, method), "utf8").toString("base64"),
+    // the file is named .ics and the type is text/calendar: the two things services look at
+    content_type: "text/calendar; charset=utf-8; method=" + (method || "PUBLISH")
+  }];
 }
 
 /* ---------------- database + email ---------------- */
@@ -399,8 +407,13 @@ function composeKeirAlert(b, slot, assessor, keirToken) {
   ];
   if (pending) parts.push({ t: "If you do nothing, it counts as approved after 24 hours." });
   parts.push({ t: "This link contains your admin key, so please do not forward this email." });
-  return mailFor(d, COPY_TO, (pending ? "Needs approval \u2013 " : "New booking \u2013 ") + (b.client_name || "client") + " with " + d.assessorName + ", " + shortDate(slot.date),
-    "Hello Keir,", parts, { from: "Booking alerts <" + FROM_ADDRESS + ">", reply_to: undefined });
+  // The invite is for Keir's own diary, so it is built from the booking alone: client, date,
+  // time, location and assessment type. His own copy only, sent as an invitation so Gmail
+  // offers "Add to calendar" rather than a file to download.
+  const alertD = Object.assign({}, d, { signoff: ["Kind regards,", "Assessment Booking"] });
+  return mailFor(alertD, COPY_TO, (pending ? "Needs approval \u2013 " : "New booking \u2013 ") + (b.client_name || "client") + " with " + d.assessorName + ", " + shortDate(slot.date),
+    "Hello Keir,", parts,
+    { from: "Booking alerts <" + FROM_ADDRESS + ">", reply_to: undefined, attachments: icsAttachment(alertD, b, slot, "REQUEST") });
 }
 
 // 6: reschedule. Returns { client, assessors:[mail...] }
