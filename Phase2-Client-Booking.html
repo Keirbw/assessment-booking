@@ -523,11 +523,11 @@ function App() {
             ) + " is booked for "),
           h("div", { className: "mt-4 p-4 rounded-[12px]", style: { background: "#EEF3FB" } },
             h("div", { className: "text-[16px] font-bold", style: { color: NAVY } }, fmtLongDate(chosen.date)),
-            h("div", { className: "text-[14px]", style: { color: INK } }, prettyRange(chosen.start_time, chosen.end_time) + " (" + durText + ")")),
+            h("div", { className: "text-[14px]", style: { color: INK } }, prettyRange(chosen.start_time, chosen.end_time))),
           h("p", { className: "mt-5 text-[13.5px]", style: { color: MUTED } },
             keirQ ? "We have emailed you the background questionnaires and payment details. Please complete them as soon as you can." : "Your assessor will email you within the next few days with the background questionnaire and payment details."),
           h("p", { className: "mt-3 text-[13.5px]", style: { color: MUTED } },
-            "The assessment takes approximately " + durText + ". Please return the completed questionnaires and payment at least 48 hours ahead."),
+            "Please return the completed questionnaires and payment at least 48 hours ahead."),
           (durationMins(typeParam) !== 30
             && !isNaomiPage
             && typeParam !== "Remote Adult Dyslexia Assessment") ? h("p", { className: "mt-3 text-[13.5px]", style: { color: MUTED } },
