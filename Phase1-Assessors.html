@@ -505,7 +505,7 @@ function App() {
     if (!subject) return [];
     const out = [];
     bookings.forEach(b => {
-      if (b.status === "archived" || b.status === "rejected") return;
+      if (b.status === "archived" || b.status === "rejected" || b.status === "cancelled") return;
       if (b.status === "pending_approval" && subject.first_name !== "Keir" && subject.first_name !== "Naomi") {
         const age = b.created_at ? (Date.now() - new Date(b.created_at).getTime()) : 0;
         if (age < 24 * 3600 * 1000) return;
@@ -623,7 +623,7 @@ function App() {
 
   /* Removing asks first, because a slot is a real commitment. */
   function removeSlot(slot) {
-    if (bookings.some(b => String(b.slot_id) === String(slot.id) && b.status !== "archived")) {
+    if (bookings.some(b => String(b.slot_id) === String(slot.id) && b.status !== "archived" && !(b.status === "cancelled" && b.slot_released))) {
       flash("This slot has a client booked. Use Reschedule in My bookings to move it first.", "err"); return;
     }
     setRemoving({ slot: slot });
@@ -975,8 +975,8 @@ function App() {
           h(Btn, { variant: view === "calendar" ? "solid" : "line", onClick: () => setView("calendar"), className: "!py-2" }, "Availability"),
           h(Btn, { variant: view === "bookings" ? "solid" : "line", onClick: () => setView("bookings"), className: "!py-2" },
             "My bookings" + (myBookings.filter(x => !x.b.completed_at).length ? " (" + myBookings.filter(x => !x.b.completed_at).length + ")" : "")),
-          h("span", { className: "px-3 py-1.5 rounded-full text-[11.5px] font-bold", style: { background: "#EEF3FB", color: NAVY } },
-            isAdmin ? (viewingOther ? "Admin \u2013 viewing " + (subject ? subject.first_name : "") : "Admin \u2013 all assessors") : "Viewing as " + (me ? me.first_name : "")),
+          (isAdmin && !viewingOther) ? null : h("span", { className: "px-3 py-1.5 rounded-full text-[11.5px] font-bold", style: { background: "#EEF3FB", color: NAVY } },
+            isAdmin ? "Admin \u2013 viewing " + (subject ? subject.first_name : "") : "Viewing as " + (me ? me.first_name : "")),
           isAdmin ? h(Btn, { variant: "blue", onClick: () => window.open("Phase3-Admin.html?token=" + token, "_blank") }, "Admin panel") : null
         )
       )

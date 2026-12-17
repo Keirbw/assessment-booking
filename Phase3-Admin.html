@@ -264,6 +264,7 @@ function Pill(props) {
     approved: { t: "APPROVED", bg: "#ECFDF3", c: "#067647", b: "#A6F4C5" },
     taken_over: { t: "APPROVED", bg: "#ECFDF3", c: "#067647", b: "#A6F4C5" },
     archived: { t: "ARCHIVED", bg: "#F2F4F7", c: "#475467", b: "#D0D5DD" },
+    cancelled: { t: "CANCELLED", bg: "#FEF3F2", c: "#B42318", b: "#FDA29B" },
     available: { t: "AVAILABLE", bg: "#EFF8FF", c: "#175CD3", b: "#B2DDFF" },
     booked: { t: "BOOKED", bg: "#FFFAEB", c: "#B54708", b: "#FEDF89" }
   };
@@ -358,6 +359,8 @@ function App() {
   const [alloc, setAlloc] = useState(null);
   const [allocTo, setAllocTo] = useState("");
   const [allocBusy, setAllocBusy] = useState(false);
+  const [cancelRow, setCancelRow] = useState(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const flash = useCallback(function (msg, tone) {
     setToast({ msg: msg, tone: tone || "ok" });
@@ -445,7 +448,8 @@ function App() {
   const bookingBySlot = useMemo(function () {
     const m = {};
     bookings.forEach(function (b) {
-      if (b.status !== "archived") m[b.slot_id] = b;
+      // a cancelled booking whose time was released no longer holds its slot
+      if (b.status !== "archived" && !(b.status === "cancelled" && b.slot_released)) m[b.slot_id] = b;
     });
     return m;
   }, [bookings]);
@@ -453,16 +457,26 @@ function App() {
   /* ---- rows ---- */
   const rows = useMemo(function () {
     const out = [];
-    slots.forEach(function (s) {
-      const b = bookingBySlot[s.id];
+    const pairs = [];
+    slots.forEach(function (s) { pairs.push([s, bookingBySlot[s.id], "s" + s.id]); });
+    // a cancelled booking whose time was released keeps its own row (shown under Archived), beside the now-available slot
+    bookings.forEach(function (cb) {
+      if (cb.status === "cancelled" && cb.slot_released) {
+        const cs = slots.find(function (x) { return String(x.id) === String(cb.slot_id); });
+        if (cs) pairs.push([cs, cb, "c" + cb.id]);
+      }
+    });
+    pairs.forEach(function (pr) {
+      const s = pr[0];
+      const b = pr[1];
       // a taken-over booking belongs to whoever took it over; the slot still records who owned it originally
       let ownerId = s.assessor_id;
-      if (b && b.status === "taken_over" && b.taken_over_by) {
+      if (b && (b.status === "taken_over" || b.status === "cancelled") && b.taken_over_by) {
         const taker = assessors.find(function (a) { return a.first_name === b.taken_over_by; });
         if (taker) ownerId = taker.id;
       }
       out.push({
-        key: "s" + s.id,
+        key: pr[2],
         slotId: s.id,
         assessorId: s.assessor_id,
         assessorName: aName(s.assessor_id),
@@ -493,7 +507,7 @@ function App() {
     return out.sort(function (x, y) {
       return (x.date + x.start).localeCompare(y.date + y.start);
     });
-  }, [slots, bookingBySlot, assessors, reschedLog]);
+  }, [slots, bookings, bookingBySlot, assessors, reschedLog]);
 
   const scoped = useMemo(function () {
     if (view === "assessor" && viewingId) {
@@ -510,15 +524,15 @@ function App() {
 
   const filtered = useMemo(function () {
     let out = bookingRows;
-    if (tab === "booked") out = out.filter(function (r) { return r.bookingId && r.status !== "archived" && !r.completedAt; });
-    if (tab === "rescheduled") out = out.filter(function (r) { return r.bookingId && r.reschedCount > 0 && r.status !== "archived"; });
-    if (tab === "done") out = out.filter(function (r) { return r.bookingId && r.conducted && !r.completedAt && r.status !== "archived"; });
-    if (tab === "completed") out = out.filter(function (r) { return r.bookingId && !!r.completedAt && r.status !== "archived"; });
+    if (tab === "booked") out = out.filter(function (r) { return r.bookingId && r.status !== "archived" && r.status !== "cancelled" && !r.completedAt; });
+    if (tab === "rescheduled") out = out.filter(function (r) { return r.bookingId && r.reschedCount > 0 && r.status !== "archived" && r.status !== "cancelled"; });
+    if (tab === "done") out = out.filter(function (r) { return r.bookingId && r.conducted && !r.completedAt && r.status !== "archived" && r.status !== "cancelled"; });
+    if (tab === "completed") out = out.filter(function (r) { return r.bookingId && !!r.completedAt && r.status !== "archived" && r.status !== "cancelled"; });
     if (tab === "available") out = out.filter(function (r) { return !r.bookingId; });
     if (tab === "pending") out = out.filter(function (r) { return r.status === "pending_approval"; });
     if (tab === "approved") out = out.filter(function (r) { return r.status === "approved"; });
     if (tab === "taken") out = out.filter(function (r) { return r.status === "taken_over"; });
-    if (tab === "archived") out = out.filter(function (r) { return r.status === "archived"; });
+    if (tab === "archived") out = out.filter(function (r) { return (r.status === "archived" || r.status === "cancelled"); });
 
     const q = search.trim().toLowerCase();
     if (q) {
@@ -538,9 +552,9 @@ function App() {
     const base = view === "pending" ? rows.filter(function (r) { return !!r.bookingId && r.status === "pending_approval"; })
       : view === "bookings" ? rows.filter(function (r) { return !!r.bookingId; }) : scoped;
     return {
-      booked: base.filter(function (r) { return r.bookingId && r.status !== "archived"; }).length,
+      booked: base.filter(function (r) { return r.bookingId && r.status !== "archived" && r.status !== "cancelled"; }).length,
       available: base.filter(function (r) { return !r.bookingId; }).length,
-      archived: base.filter(function (r) { return r.status === "archived"; }).length,
+      archived: base.filter(function (r) { return (r.status === "archived" || r.status === "cancelled"); }).length,
       total: base.length
     };
   }, [rows, scoped, view]);
@@ -557,16 +571,16 @@ function App() {
       const per = {};
       assessors.forEach(function (a) { per[a.first_name] = 0; });
       list.forEach(function (r) {
-        if (r.bookingId && r.status !== "archived") {
+        if (r.bookingId && r.status !== "archived" && r.status !== "cancelled") {
           per[r.ownerName] = (per[r.ownerName] || 0) + 1;
         }
       });
       return {
         key: k,
         label: monthLabel(k),
-        booked: list.filter(function (r) { return r.bookingId && r.status !== "archived"; }).length,
+        booked: list.filter(function (r) { return r.bookingId && r.status !== "archived" && r.status !== "cancelled"; }).length,
         available: list.filter(function (r) { return !r.bookingId; }).length,
-        archived: list.filter(function (r) { return r.status === "archived"; }).length,
+        archived: list.filter(function (r) { return (r.status === "archived" || r.status === "cancelled"); }).length,
         per: per
       };
     });
@@ -631,6 +645,39 @@ function App() {
     flash((row.status === "pending_approval" ? "Approved and allocated to " : "Reassigned to ") + target.first_name + "." + warn, warn ? "err" : "ok");
   }
 
+  /* Cancel an assessment (Keir only). More than 48 hours ahead the time goes back on the booking calendar;
+     inside 48 hours the time stays blocked, so clients cannot book it. The booking moves to Archived as Cancelled. */
+  function hoursUntil(row) {
+    const t = new Date(row.date + "T" + row.start + ":00").getTime();
+    return isNaN(t) ? 0 : (t - Date.now()) / 3600000;
+  }
+  async function doCancel() {
+    if (!cancelRow) return;
+    const row = cancelRow;
+    const release = hoursUntil(row) > 48;
+    setCancelBusy(true);
+    const res = await sb.from("bookings").update({ status: "cancelled", cancelled_at: new Date().toISOString(), slot_released: release }).eq("id", row.bookingId);
+    if (res.error) { setCancelBusy(false); flash("Could not cancel: " + res.error.message + " (has the Stage 5 database update been run?)", "err"); return; }
+    await sb.from("approval_queue").delete().eq("booking_id", row.bookingId);
+    let warn = "";
+    try {
+      const er = await fetch("/.netlify/functions/send-cancellation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(row.bookingId) }) });
+      const ej = await er.json().catch(function () { return {}; });
+      if (!er.ok || ej.ok === false) warn = " But the emails may not have sent (" + (ej.error || ("error " + er.status)) + ").";
+      else {
+        const bad = [];
+        if (ej.client && ej.client !== "sent" && ej.client.indexOf("none") !== 0) bad.push("the client (" + ej.client + ")");
+        if (ej.keir && ej.keir !== "sent") bad.push("you (" + ej.keir + ")");
+        if (ej.assessor && ej.assessor !== "sent" && ej.assessor.indexOf("none") !== 0) bad.push("the assessor (" + ej.assessor + ")");
+        if (bad.length) warn = " But the email did not reach " + bad.join(", ") + ".";
+      }
+    } catch (e) { warn = " But the emails could not be requested."; }
+    setCancelBusy(false);
+    setCancelRow(null);
+    await load();
+    flash("Cancelled. " + (release ? "The time is back on the booking calendar." : "It is less than 48 hours away, so the time stays blocked.") + warn, warn ? "err" : "ok");
+  }
+
   async function archive(row) {
     if (row.bookingId) {
       const res = await sb.from("bookings").update({ status: "archived" }).eq("id", row.bookingId);
@@ -681,7 +728,7 @@ function App() {
   }
 
   function reportFlagFor(r) {
-    if (!r.bookingId || r.reportSent || r.status === "archived" || !r.date) return null;
+    if (!r.bookingId || r.reportSent || (r.status === "archived" || r.status === "cancelled") || !r.date) return null;
     const d = daysBetween(r.date, todayYmd());
     if (d >= 21) return { red: true, text: d === 21 ? "Report due today" : "Report overdue by " + (d - 21) + "d" };
     if (d >= 18) return { red: false, text: "Report due in " + (21 - d) + "d" };
@@ -721,7 +768,7 @@ function App() {
         && toHHMM(x.start_time) === row.start && toHHMM(x.end_time) === row.end;
     });
     const oldIds = oldGroup.map(function (x) { return String(x.id); });
-    const heldIds = bookings.filter(function (b) { return b.status !== "archived"; }).map(function (b) { return String(b.slot_id); });
+    const heldIds = bookings.filter(function (b) { return b.status !== "archived" && !(b.status === "cancelled" && b.slot_released); }).map(function (b) { return String(b.slot_id); });
     const owners = [target.id];
     if (row.status === "taken_over" && row.takenOverBy) {
       const t = assessors.find(function (a) { return a.first_name === row.takenOverBy; });
@@ -878,14 +925,17 @@ function App() {
     if (r.bookingId && (r.status === "approved" || r.status === "taken_over") && isAdmin && !r.completedAt && !r.conducted && r.ownerName !== "Naomi") {
       actions.push(h(Btn, { key: "reassign", onClick: function () { openAlloc(r); } }, "Reassign"));
     }
-    if (r.bookingId && r.status !== "archived" && isAdmin) {
+    if (r.bookingId && r.status !== "archived" && r.status !== "cancelled" && isAdmin) {
       if (r.completedAt) {
         actions.push(h(Btn, { key: "reopen", onClick: function () { reopenRow(r); } }, "Reopen"));
       } else if (!r.conducted) {
         actions.push(h(Btn, { key: "resched", variant: "blue", onClick: function () { openResched(r); } }, "Reschedule"));
       }
     }
-    actions.push(h(Btn, { key: "archive", onClick: function () { archive(r); } }, r.bookingId ? "Archive" : "Remove"));
+    if (r.bookingId && isAdmin && !r.completedAt && !r.conducted && (r.status === "pending_approval" || r.status === "approved" || r.status === "taken_over")) {
+      actions.push(h(Btn, { key: "cancel", onClick: function () { setCancelRow(r); } }, "Cancel"));
+    }
+    if (r.status !== "cancelled") actions.push(h(Btn, { key: "archive", onClick: function () { archive(r); } }, r.bookingId ? "Archive" : "Remove"));
     cells.push(h("td", { key: "actions", className: "px-4 py-3 align-top", style: cb },
       h("div", { className: "flex flex-col gap-1.5 items-start" }, actions)
     ));
@@ -960,6 +1010,21 @@ function App() {
         h(Btn, { onClick: function () { setAlloc(null); } }, "Cancel"),
         h(Btn, { variant: "solid", disabled: allocBusy, onClick: doAllocate }, allocBusy ? "Saving..." : (alloc.status === "pending_approval" ? "Approve and allocate" : "Reassign")))));
 
+  const cancelModal = !cancelRow ? null : h("div", { className: "fixed inset-0 z-[96] flex items-center justify-center p-4", style: { background: "rgba(22,35,58,.55)" } },
+    h("div", { className: "w-full max-w-[480px] rounded-[18px] bg-white p-6" },
+      h("h3", { className: "text-[19px] font-bold", style: { color: INK } }, "Cancel this assessment?"),
+      h("p", { className: "mt-2 text-[13.5px]", style: { color: "#344054" } },
+        (cancelRow.clientName || "This client") + " \u2013 " + fmtLongDate(cancelRow.date) + ", " + prettyRange(cancelRow.start, cancelRow.end) + " with " + (cancelRow.ownerName || cancelRow.assessorName) + "."),
+      h("p", { className: "mt-2 text-[12.5px]", style: { color: MUTED } },
+        hoursUntil(cancelRow) > 48
+          ? "More than 48 hours ahead, so the time goes back on the booking calendar for someone else to book."
+          : "Less than 48 hours ahead, so the time is not put back on the booking calendar."),
+      h("p", { className: "mt-2 text-[12.5px]", style: { color: MUTED } },
+        "The client, you and the assessor are emailed. The booking moves to Archived, marked Cancelled. This cannot be undone."),
+      h("div", { className: "mt-5 flex justify-end gap-2" },
+        h(Btn, { onClick: function () { setCancelRow(null); } }, "Keep it"),
+        h(Btn, { variant: "solid", disabled: cancelBusy, onClick: doCancel }, cancelBusy ? "Cancelling..." : "Yes, cancel it"))));
+
   const reportModal = !reportAsk ? null : h("div", { className: "fixed inset-0 z-[96] flex items-center justify-center p-4", style: { background: "rgba(22,35,58,.55)" } },
     h("div", { className: "w-full max-w-[480px] rounded-[18px] bg-white p-6" },
       h("h3", { className: "text-[19px] font-bold", style: { color: INK } }, "Confirm this assessment is complete"),
@@ -1022,7 +1087,7 @@ function App() {
           h(Shield, { name: viewingName, colour: colourFor(viewingName, names) }),
           h("span", { className: "text-[12.5px]", style: { color: MUTED } },
             scoped.filter(function (r) { return !r.bookingId; }).length + " open slots, " +
-            scoped.filter(function (r) { return r.bookingId && r.status !== "archived"; }).length + " booked, " +
+            scoped.filter(function (r) { return r.bookingId && r.status !== "archived" && r.status !== "cancelled"; }).length + " booked, " +
             scoped.length + " total")
         ),
         h("div", { className: "mt-3 flex flex-wrap gap-1.5" },
@@ -1116,7 +1181,7 @@ function App() {
         onChange: function (e) { setFStatus(e.target.value); },
         className: "h-10 rounded-[10px] px-3 text-[13px] bg-white",
         style: { border: "1px solid " + LINE }
-      }, [["all", "All status"], ["available", "Available"], ["pending_approval", "Pending approval"], ["approved", "Approved"], ["taken_over", "Taken over"], ["archived", "Archived"]].map(function (p) {
+      }, [["all", "All status"], ["available", "Available"], ["pending_approval", "Pending approval"], ["approved", "Approved"], ["taken_over", "Taken over"], ["archived", "Archived"], ["cancelled", "Cancelled"]].map(function (p) {
         return h("option", { key: p[0], value: p[0] }, p[1]);
       })),
       h("select", {
@@ -1218,6 +1283,7 @@ function App() {
       : null,
     reschedModal,
     allocModal,
+    cancelModal,
     reportModal,
     h(Toast, { msg: toast ? toast.msg : null, tone: toast ? toast.tone : null })
   );
