@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F2E6E">
+<title>KD Mobile</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --navy:#0F2E6E; --blue:#0B6FA4; --ink:#16233A; --muted:#64748B; --line:#E2E8F0; --bg:#F6F8FB; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; font-size:16px; -webkit-text-size-adjust:100%; }
+  header { background:var(--navy); color:#fff; padding:14px 16px calc(14px + env(safe-area-inset-top,0)) 16px; padding-top:calc(14px + env(safe-area-inset-top,0)); position:sticky; top:0; z-index:5; }
+  header h1 { margin:0; font-size:17px; font-weight:700; }
+  header p { margin:3px 0 0; font-size:12.5px; color:#B9CDEE; }
+  .tabs { display:flex; gap:8px; padding:12px 16px 0; }
+  .tabs button { flex:1; padding:11px 8px; border-radius:10px; border:1px solid var(--line); background:#fff;
+    font-size:14px; font-weight:700; color:var(--ink); font-family:inherit; }
+  .tabs button.on { background:var(--navy); color:#fff; border-color:var(--navy); }
+  main { padding:12px 16px calc(28px + env(safe-area-inset-bottom,0)); }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:10px; }
+  .who { font-size:16px; font-weight:700; }
+  .sub { font-size:13.5px; color:var(--muted); margin-top:2px; }
+  .when { font-size:15px; font-weight:700; color:var(--navy); }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; }
+  .pill { font-size:11.5px; font-weight:700; padding:4px 9px; border-radius:999px; }
+  .due { background:#FFFAEB; color:#B54708; border:1px solid #FEDF89; }
+  .ok { background:#ECFDF3; color:#067647; border:1px solid #A6F4C5; }
+  .go { background:var(--blue); color:#fff; border:0; border-radius:10px; padding:12px 18px; font-size:15px; font-weight:700; font-family:inherit; }
+  .go:disabled { opacity:.6; }
+  .empty { text-align:center; color:var(--muted); font-size:14px; padding:26px 10px; }
+  .err { background:#FEF3F2; border:1px solid #FDA29B; color:#B42318; border-radius:12px; padding:12px; font-size:13.5px; margin-bottom:10px; }
+  .gate { padding:22px 16px; }
+  .gate p { font-size:14px; color:var(--muted); }
+  .gate input { width:100%; padding:13px; font-size:15px; border:1px solid var(--line); border-radius:10px; font-family:inherit; }
+  .gate button { width:100%; margin-top:12px; }
+  .forget { background:none; border:0; color:var(--muted); font-size:12.5px; text-decoration:underline; font-family:inherit; padding:8px 16px; }
+  .note { font-size:11.5px; color:var(--muted); margin-top:6px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+/* ===== config ===== */
+var SUPABASE_URL = "https://ngfveefiygntncpltpmk.supabase.co";
+var SUPABASE_KEY = "sb_publishable_L7F4e7RDA-AMRvVm-XOVfA_vWkWEm-J";
+var KEY = "kd_token";
+/* ================== */
+
+var h = React.createElement;
+
+function getToken() {
+  try { return localStorage.getItem(KEY) || ""; } catch (e) { return ""; }
+}
+function setToken(t) {
+  try { t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY); } catch (e) {}
+}
+
+function fmtLong(ymd) {
+  var p = String(ymd).slice(0, 10).split("-").map(Number);
+  var d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  var days = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  var mons = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  return days[d.getUTCDay()] + " " + d.getUTCDate() + " " + mons[d.getUTCMonth()];
+}
+function from24h(t) {
+  var p = String(t || "").slice(0, 5).split(":").map(Number);
+  if (!p.length || isNaN(p[0])) return "";
+  var h12 = (p[0] % 12) || 12;
+  return h12 + (p[1] ? ":" + String(p[1]).padStart(2, "0") : "") + (p[0] < 12 ? "am" : "pm");
+}
+function hoursLeft(createdAt) {
+  if (!createdAt) return null;
+  var left = 24 - (Date.now() - new Date(createdAt).getTime()) / 3600000;
+  return left > 0 ? Math.max(0, Math.round(left)) : 0;
+}
+function ageCategory(details) {
+  return String(details || "").split(" | ")[0] || "";
+}
+
+function App() {
+  var [token, setTok] = React.useState(getToken());
+  var [draft, setDraft] = React.useState("");
+  var [tab, setTab] = React.useState("approve");
+  var [boot, setBoot] = React.useState({ state: token ? "loading" : "need-token" });
+  var [me, setMe] = React.useState(null);
+  var [bookings, setBookings] = React.useState([]);
+  var [slots, setSlots] = React.useState([]);
+  var [assessors, setAssessors] = React.useState([]);
+  var [busy, setBusy] = React.useState("");
+  var [msg, setMsg] = React.useState(null);
+
+  var sb = React.useMemo(function () {
+    return window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+      global: { headers: { "x-assessor-token": token || "" } }
+    });
+  }, [token]);
+
+  var load = React.useCallback(async function () {
+    var a = await sb.rpc("get_assessors", { p_token: token });
+    if (a.error || !a.data) { setBoot({ state: "error", message: a.error ? a.error.message : "Could not reach the database." }); return; }
+    var mine = a.data.find(function (x) { return x.private_token === token; });
+    if (!mine) { setBoot({ state: "bad-token" }); return; }
+    if (mine.first_name !== "Keir") { setBoot({ state: "not-keir" }); return; }
+    setMe(mine);
+    setAssessors(a.data);
+    var s = await sb.from("slots").select("*").order("date").order("start_time");
+    var b = await sb.from("bookings").select("*").order("created_at", { ascending: false });
+    setSlots(s.data || []);
+    setBookings(b.data || []);
+    setBoot({ state: "ok" });
+  }, [sb, token]);
+
+  React.useEffect(function () {
+    if (boot.state === "loading") load();
+  }, [boot.state, load]);
+
+  /* ---- data joins ---- */
+  var slotById = React.useMemo(function () {
+    var m = {};
+    slots.forEach(function (s) { m[String(s.id)] = s; });
+    return m;
+  }, [slots]);
+  var nameOf = function (id) {
+    var a = assessors.find(function (x) { return String(x.id) === String(id); });
+    return a ? a.first_name : "";
+  };
+
+  var pending = React.useMemo(function () {
+    return bookings
+      .filter(function (b) { return b.status === "pending_approval"; })
+      .map(function (b) { return { b: b, s: slotById[String(b.slot_id)] }; })
+      .filter(function (x) { return x.s; })
+      .sort(function (x, y) {
+        return (String(x.s.date) + String(x.s.start_time)).localeCompare(String(y.s.date) + String(y.s.start_time));
+      });
+  }, [bookings, slotById]);
+
+  var keirDiary = React.useMemo(function () {
+    var today = new Date().toISOString().slice(0, 10);
+    var limit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    return bookings
+      .filter(function (b) {
+        if (b.status === "archived" || b.status === "cancelled") return false;
+        var s = slotById[String(b.slot_id)];
+        if (!s) return false;
+        var d = String(s.date).slice(0, 10);
+        if (d < today || d > limit) return false;
+        // Keir's own, whether the slot is his or it was allocated to him
+        var bySlot = String(s.assessor_id) === String(me && me.id);
+        return bySlot || b.taken_over_by === "Keir";
+      })
+      .map(function (b) { return { b: b, s: slotById[String(b.slot_id)] }; })
+      .sort(function (x, y) {
+        return (String(x.s.date) + String(x.s.start_time)).localeCompare(String(y.s.date) + String(y.s.start_time));
+      });
+  }, [bookings, slotById, me]);
+
+  function venueFor(it) {
+    var b = it.b, s = it.s;
+    var d = String(b.combined_details || "");
+    if (b.assessment_type === "Home based Assessment") return b.client_address || "Home based";
+    if (b.assessment_type === "Remote Dyslexia Assessment" || b.assessment_type === "Express Dyslexia Assessment") return "Remote, online";
+    if (/Lyminge/i.test(d)) return "Lyminge Scout Hall, CT18 8EW";
+    if (/Canterbury/i.test(d)) return "Canterbury";
+    var m = /Delivery: ([^|]+)/.exec(d);
+    return m ? m[1].trim() : "";
+  }
+
+  async function approve(it) {
+    setBusy(String(it.b.id));
+    setMsg(null);
+    var res = await sb.from("bookings").update({ status: "approved" }).eq("id", it.b.id);
+    if (res.error) { setBusy(""); setMsg({ tone: "err", text: "Could not approve: " + res.error.message }); return; }
+    await sb.from("approval_queue").delete().eq("booking_id", it.b.id);
+    try {
+      var er = await fetch("/.netlify/functions/send-assessor-booking", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ booking_id: String(it.b.id) })
+      });
+      var ej = await er.json().catch(function () { return {}; });
+      if (!er.ok || ej.ok === false || (ej.status && ej.status !== "sent" && ej.status !== "already-sent")) {
+        setMsg({ tone: "err", text: "Approved, but the assessor email may not have sent (" + (ej.error || ej.reason || ej.status || ("error " + er.status)) + ")." });
+      }
+    } catch (e) {
+      setMsg({ tone: "err", text: "Approved, but the assessor email could not be requested." });
+    }
+    setBusy("");
+    await load();
+  }
+
+  /* ---- gates ---- */
+  if (boot.state === "need-token" || boot.state === "bad-token") {
+    return h("div", null,
+      h("header", null, h("h1", null, "KD Mobile"), h("p", null, boot.state === "bad-token" ? "That key was not recognised." : "Paste your Keir key to continue.")),
+      h("div", { className: "gate" },
+        h("p", null, "Open Phase 3 or Phase 1 with your usual link and copy everything after " + "token=" + " in the address. It is kept only in this browser."),
+        h("input", { type: "password", value: draft, placeholder: "Your key", autoCapitalize: "none", autoCorrect: "off",
+          onChange: function (e) { setDraft(e.target.value.trim()); } }),
+        h("button", { className: "go", onClick: function () {
+          if (!draft) return;
+          setToken(draft); setTok(draft); setBoot({ state: "loading" });
+        } }, "Continue")));
+  }
+
+  if (boot.state === "loading") {
+    return h("div", null, h("header", null, h("h1", null, "KD Mobile"), h("p", null, "Loading\u2026")));
+  }
+  if (boot.state === "not-keir") {
+    return h("div", null, h("header", null, h("h1", null, "KD Mobile")),
+      h("div", { className: "gate" },
+        h("div", { className: "err" }, "This page is for Keir. Use your own Phase 1 link instead."),
+        h("button", { className: "forget", onClick: function () { setToken(""); setTok(""); setBoot({ state: "need-token" }); } }, "Use a different key")));
+  }
+  if (boot.state === "error") {
+    return h("div", null, h("header", null, h("h1", null, "KD Mobile")),
+      h("div", { className: "gate" },
+        h("div", { className: "err" }, "Could not load: " + boot.message),
+        h("button", { className: "go", onClick: function () { setBoot({ state: "loading" }); } }, "Try again"),
+        h("button", { className: "forget", onClick: function () { setToken(""); setTok(""); setBoot({ state: "need-token" }); } }, "Use a different key")));
+  }
+
+  /* ---- the two views ---- */
+  var list = tab === "approve" ? pending : keirDiary;
+
+  return h("div", null,
+    h("header", null,
+      h("h1", null, "KD Mobile"),
+      h("p", null, tab === "approve"
+        ? (pending.length ? pending.length + " waiting for approval" : "Nothing waiting")
+        : (keirDiary.length ? keirDiary.length + " upcoming, next 30 days" : "Nothing in the next 30 days"))),
+    h("div", { className: "tabs" },
+      h("button", { className: tab === "approve" ? "on" : "", onClick: function () { setTab("approve"); } }, "Approvals" + (pending.length ? " (" + pending.length + ")" : "")),
+      h("button", { className: tab === "diary" ? "on" : "", onClick: function () { setTab("diary"); } }, "My diary")),
+    h("main", null,
+      msg ? h("div", { className: "err" }, msg.text) : null,
+      list.length === 0
+        ? h("div", { className: "empty" }, tab === "approve" ? "No bookings are waiting for approval." : "No assessments in the next 30 days.")
+        : list.map(function (it) {
+            var b = it.b, s = it.s;
+            var who = b.dob || b.client_name || "Client";
+            return h("div", { className: "card", key: String(b.id) },
+              h("div", { className: "when" }, fmtLong(s.date) + ", " + from24h(s.start_time) + " \u2013 " + from24h(s.end_time)),
+              h("div", { className: "who", style: { marginTop: 6 } }, who),
+              h("div", { className: "sub" }, b.assessment_type + (ageCategory(b.combined_details) ? " \u00b7 " + ageCategory(b.combined_details) : "")),
+              h("div", { className: "sub" }, venueFor(it) || "Location not recorded"),
+              tab === "approve"
+                ? h("div", { className: "row" },
+                    h("span", { className: "pill due" }, "With " + nameOf(s.assessor_id) + (function () {
+                      var hrs = hoursLeft(b.created_at);
+                      return hrs === null ? "" : hrs > 0 ? " \u00b7 auto-approves in " + hrs + "h" : " \u00b7 overdue";
+                    })()),
+                    h("button", { className: "go", disabled: busy === String(b.id), onClick: function () { approve(it); } },
+                      busy === String(b.id) ? "Approving\u2026" : "Approve"))
+                : h("div", { className: "row" },
+                    h("span", { className: "pill ok" }, b.status === "taken_over" ? "With Keir" : "Confirmed"),
+                    h("span", { className: "sub" }, b.client_name || "")));
+          }),
+      h("button", { className: "forget", style: { display: "block", margin: "10px auto 0" },
+        onClick: function () { setToken(""); setTok(""); setBoot({ state: "need-token" }); } }, "Forget this key on this device")));
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+</body>
+</html>
