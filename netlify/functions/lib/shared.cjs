@@ -130,7 +130,7 @@ function buildIcs(d, b, slot, method) {
     "SUMMARY:" + icsText(d.type ? d.type + " \u2013 " + (b.dob || b.client_name || "client") : "Assessment \u2013 " + (b.client_name || "client")),
     "DESCRIPTION:" + icsText(desc),
     location ? "LOCATION:" + icsText(location) : "",
-    "STATUS:CONFIRMED",
+    "STATUS:" + (method === "CANCEL" ? "CANCELLED" : "CONFIRMED"),
     "END:VEVENT", "END:VCALENDAR"
   ].filter(Boolean);
   return lines.map(icsFold).join("\r\n") + "\r\n";
@@ -416,6 +416,31 @@ function composeKeirAlert(b, slot, assessor, keirToken) {
     { from: "Booking alerts <" + FROM_ADDRESS + ">", reply_to: undefined, attachments: icsAttachment(alertD, b, slot, "REQUEST") });
 }
 
+// 8: cancellation. Returns { client, keir, assessor } (any may be null).
+// Keir's and the assessor's copies carry a cancellation calendar file (same booking id, so it removes the entry).
+function composeCancellation(b, slot, assessor, released) {
+  const d = describe(b, slot, assessor);
+  const client = b.client_email ? mailFor(d, b.client_email, "Your assessment has been cancelled \u2013 " + shortDate(slot.date),
+    "Dear " + (d.firstName || "client") + ",",
+    [{ t: "Your " + d.assessmentName + " on " + d.when + " has been cancelled, as agreed." },
+     { t: "If you would like to book again in future, you are very welcome to do so. If you did not ask for this to be cancelled, please reply to this email." }]) : null;
+  const cb = Object.assign({}, b, { reschedule_count: (Number(b.reschedule_count) || 0) + 1 });
+  const kv = [["Client", b.client_name || ""], ["Assessment", d.assessmentName], ["Was", d.when],
+    ["Assessor", d.assessorName],
+    ["Time released", released ? "Yes, it is back on the booking calendar" : "No, it was less than 48 hours away"]];
+  const keir = mailFor(d, COPY_TO, "Cancelled \u2013 " + (b.client_name || "client") + ", " + shortDate(slot.date), "Hello Keir,",
+    [{ t: "This assessment has been cancelled." }, { kv: kv.filter(function (x) { return x[1]; }) },
+     { t: "A cancellation calendar file is attached; opening it removes the appointment from your calendar." }],
+    { from: "Booking alerts <" + FROM_ADDRESS + ">", reply_to: undefined, attachments: icsAttachment(d, cb, slot, "CANCEL") });
+  const ass = (assessor && assessor.email && assessor.first_name !== "Keir")
+    ? mailFor(d, assessor.email, "Cancelled \u2013 " + (b.client_name || "client") + ", " + shortDate(slot.date), "Hello " + assessor.first_name + ",",
+      [{ t: (b.client_name || "The client") + "\u2019s assessment on " + d.when + " has been cancelled. Please remove it from your diary." },
+       { t: "A cancellation calendar file is attached; opening it removes the appointment from most calendars." }],
+      { attachments: icsAttachment(d, cb, slot, "CANCEL") })
+    : null;
+  return { client: client, keir: keir, assessor: ass };
+}
+
 // 6: reschedule. Returns { client, assessors:[mail...] }
 function composeReschedule(b, slot, newAssessor, rec, oldAssessor) {
   const d = describe(b, slot, newAssessor);
@@ -538,6 +563,6 @@ module.exports = {
   MEET_LINK, FROM_ADDRESS, LINKS, KEIR_QUESTIONNAIRE_TYPES, NAOMI_TYPES,
   longDate, shortDate, clock, addDaysYmd, londonNow, londonToUtcMs, buildIcs,
   sb, sendMail, withCopy, reply, describe,
-  composeClient, composeReminder, composeAssessor, composeReschedule, composeKeirAlert,
+  composeClient, composeReminder, composeAssessor, composeReschedule, composeKeirAlert, composeCancellation,
   assessorAllowed, effectiveAssessor, notifyAssessor, sweep
 };
