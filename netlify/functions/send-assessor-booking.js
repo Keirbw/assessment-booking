@@ -10,7 +10,12 @@ exports.handler = async function (event) {
     const q = event.queryStringParameters || {};
     if (event.httpMethod === "GET") {
       if (!q.sweep) return S.reply(200, { ok: true, info: "Add ?sweep=1&dry=1 to preview what would be sent." });
-      return S.reply(200, { ok: true, result: await S.sweep(!!q.dry) });
+      // This address is public, so it reports outcomes only. Client names and subject lines are removed.
+      const full = await S.sweep(!!q.dry);
+      const strip = function (list) {
+        return (list || []).map(function (x) { return { status: x.status, reason: x.reason }; });
+      };
+      return S.reply(200, { ok: true, result: { assessorNotices: strip(full.assessorNotices), reminders: strip(full.reminders), note: full.note } });
     }
     if (event.httpMethod !== "POST") return S.reply(405, { ok: false, error: "GET or POST only" });
 
