@@ -140,8 +140,10 @@ function App() {
   }, [bookings, slotById]);
 
   var keirDiary = React.useMemo(function () {
-    var today = new Date().toISOString().slice(0, 10);
-    var limit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    // local (UK) dates, not UTC, so the list is right just after midnight in summer
+    function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+    var today = ymd(new Date());
+    var limit = ymd(new Date(Date.now() + 30 * 86400000));
     return bookings
       .filter(function (b) {
         if (b.status === "archived" || b.status === "cancelled") return false;
@@ -150,8 +152,9 @@ function App() {
         var d = String(s.date).slice(0, 10);
         if (d < today || d > limit) return false;
         // Keir's own, whether the slot is his or it was allocated to him
-        var bySlot = String(s.assessor_id) === String(me && me.id);
-        return bySlot || b.taken_over_by === "Keir";
+        // a booking allocated to someone else is theirs now, even if the slot was Keir's
+        if (b.status === "taken_over") return b.taken_over_by === "Keir";
+        return String(s.assessor_id) === String(me && me.id);
       })
       .map(function (b) { return { b: b, s: slotById[String(b.slot_id)] }; })
       .sort(function (x, y) {

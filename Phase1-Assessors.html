@@ -811,7 +811,7 @@ function App() {
     const oldGroup = slots.filter(x => x.assessor_id === it.slot.assessor_id && String(x.date).slice(0,10) === it.date
       && toHHMM(x.start_time) === it.start && toHHMM(x.end_time) === it.end);
     const oldIds = oldGroup.map(x => String(x.id));
-    const heldIds = bookings.map(x => String(x.slot_id));
+    const heldIds = bookings.filter(x => !(x.status === "cancelled" && x.slot_released)).map(x => String(x.slot_id));
     const clashes = slots.filter(x => x.assessor_id === subject.id && String(x.date).slice(0,10) === rDate
       && oldIds.indexOf(String(x.id)) === -1 && ovl(start, end, toHHMM(x.start_time), toHHMM(x.end_time)));
     const bookedClash = clashes.filter(x => heldIds.indexOf(String(x.id)) !== -1);
